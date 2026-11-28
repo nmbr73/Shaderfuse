@@ -1,4 +1,4 @@
-![Sliced Gyroid Fly ThoughSliced Gyroid Fly Though](SlicedGyroidFlyThough.gif)
+
 
 
 

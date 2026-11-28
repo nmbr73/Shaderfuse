@@ -7,10 +7,10 @@
 [![Devil's Maw (Claude Code)](Tunnel/DevilSMawClaudeCode.gif)](Tunnel/DevilSMawClaudeCode.md) <br>
 [Devil's Maw (Claude Code)](Monster/DevilSMawClaudeCode.md) by [Nanerbeet](https://www.shadertoy.com/user/Nanerbeet)
 
-### Current Shader of the Week (18th of November 2026):
+### Current Shader of the Week (28th of November 2026):
 
-[![Sliced Gyroid Fly ThoughSliced Gyroid Fly Though](ShaderOfTheWeek/SlicedGyroidFlyThough.gif)](ShaderOfTheWeek/SlicedGyroidFlyThough.md) <br>
-[Sliced Gyroid Fly Though](ShaderOfTheWeek/SlicedGyroidFlyThough.md) by [byt3_m3chanic](https://www.shadertoy.com/user/byt3_m3chanic)
+[![Basketball](ShaderOfTheWeek/Basketball.gif)](ShaderOfTheWeek/Basketball.md) <br>
+[Basketball](ShaderOfTheWeek/Basketball.md) by [Kecho](https://www.shadertoy.com/user/Kecho)
 
 ## A new Category: Monster
 
