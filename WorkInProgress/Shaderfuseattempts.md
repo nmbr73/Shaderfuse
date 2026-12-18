@@ -13,6 +13,35 @@ This is a list of the shadertoys I've tried to convert in some way. Its purpose 
 
 | Name | Type | Comment |
 | ------ | :------: | ------ |
+|[Day 584](https://www.shadertoy.com/view/sfSyWD)| fuse | ShaderOFTheWeek 51/26 |
+|[Midvinternatt (xmasshaderjam)](https://www.shadertoy.com/view/7fffWn)| incub | A !!! |
+|[fpga on a board](https://www.shadertoy.com/view/sc2yR3)| incub | ABCD !!! |
+|[Christmas Eve](https://www.shadertoy.com/view/NfByRV)| incub | A !! |
+|[glass marbles](https://www.shadertoy.com/view/sXKXD3)| incub | ABC ! Refractproblem |
+|[Running Robot](https://www.shadertoy.com/view/7fscRj)| defect | ABCD falsch zusammengesetzt |
+|[1127 A (UFO)](https://www.shadertoy.com/view/Nc2yz1)| incub | ShaderOFTheWeek 49/26 |
+|[Rippling field of blue dots](https://www.shadertoy.com/view/NfjcRm)| incub |  |
+|[Voxel Flythrough](https://www.shadertoy.com/view/MdGXWG)| incub | mit Textur |
+|[Slowmo lightning strike](https://www.shadertoy.com/view/scjyDh)| incub | ! |
+|[Demon's Eye](https://www.shadertoy.com/view/ffKXRc)| incub | !! |
+|[Blaze](https://www.shadertoy.com/view/sfSczw)| incub | A ! |
+|[Basketball](https://www.shadertoy.com/view/4dS3zy)| incub | ShaderOfTheWeek 48/26 |
+|[Christmas delivery](https://www.shadertoy.com/view/Msd3DN)| fuse | !!! mit 3 Texturen |
+|[smooth shadertoy 3d logo](https://www.shadertoy.com/view/7csyWl)| incub | ABCD !!! |
+|[Sliced Gyroid Fly Though](https://www.shadertoy.com/view/dssXzN)| fuse | ShaderOfTheWeek 47/26 |
+|[Castlevania 3D](https://www.shadertoy.com/view/ffsyWM)| incub | AB !! |
+|[fountain](https://www.shadertoy.com/view/ssyyWt)| incub | ! |
+|[Christmas Tree 2026 V2](https://www.shadertoy.com/view/NclcWH)| incub | Ab !! |
+|[Skeuomorphic VU Meter With Knob](https://www.shadertoy.com/view/NfscWH)| incub | !! mit real Audio |
+|[Contact_HUD](https://www.shadertoy.com/view/scfcDH)| incub | A !! mit Picture |
+|[Optimized dancing cubes](https://www.shadertoy.com/view/ffXcWr)| incub | !! mit Picture |
+|[Look at you](https://www.shadertoy.com/view/7fsyzN)| incub | !! |
+|[CrystalBall X-mas](https://www.shadertoy.com/view/fcXcRn)| incub | !!!  |
+|[AI genesis](https://www.shadertoy.com/view/NffyRM)| incub | AB !! mit Picture |
+|[domino picture wave](https://www.shadertoy.com/view/f3GSDd)| incub | AB !! mit Picture |
+|[ChipsetOR](https://www.shadertoy.com/view/Nffyzn)| incub | ABC !! mit Picture |
+|[Carousel3D](https://www.shadertoy.com/view/s3yXW3)| fuse | A !!! mit SphereCarousel und Blending 10 Pictures |
+|[SphereCarousel](https://www.shadertoy.com/view/73GXWc)| incub | A !!! |
 |[The Tetris Dimension](https://www.shadertoy.com/view/NtByzD)| fuse | ShaderOFTheWeek 39/26 |
 |[Day 515](https://www.shadertoy.com/view/73c3DB)| incub | A ! Blending |
 |[interactive soap bubble](https://www.shadertoy.com/view/7Xt3Dl)| incub | AB !!! |
