@@ -1,0 +1,1118 @@
+--[[--/*
+
+  Day584.fuse
+
+  Based on https://www.shadertoy.com/view/sfSyWD a WebGL shader created by kukovisuals.
+  Converted to DCTL and embeddet into a Lua Fuse by JiPi (https://www.youtube.com/c/JiPi_YT).
+  Place this file in your Fusion's and/or DaVinci Resolve's 'Fuses/' folder to use it.
+
+*/--]]--
+
+
+
+
+-- /*
+local ShaderFuse = require("Shaderfuse/ShaderFuse")
+ShaderFuse.init()
+
+
+
+-- // ------------------------------------------------------------------------
+-- // Registry declaration
+-- // ------------------------------------------------------------------------
+
+FuRegisterClass(ShaderFuse.FuRegister.Name, CT_SourceTool, {
+  ShaderFuse.FuRegister.Attributes,
+
+  REG_NoObjMatCtrls      = true,
+  REG_NoMotionBlurCtrls  = true,
+  REG_Source_GlobalCtrls = false,
+  REG_Source_SizeCtrls   = true,
+  REG_Source_AspectCtrls = true,
+  REG_Source_DepthCtrls  = true,
+  REG_OpNoMask           = true,
+  REG_TimeVariant        = true,
+  })
+
+
+
+-- // ------------------------------------------------------------------------
+-- // DCTL kernel parameters
+-- // ------------------------------------------------------------------------
+
+-- */
+ShaderParameters =
+[[
+
+  float  iResolution[2];
+  float  iTime;
+  float  iMouse[4];
+  bool   FOG;
+  bool   Option;
+  float  Glow_Color[4];
+  float  Core_Color1[4];
+  float  Core_Color2[4];
+  float  Albedo_Color1[4];
+  float  Albedo_Color2[4];
+  float  Opt_Color1[4];
+  float  Opt_Color2[4];
+  float  ViewDXY[2];
+  float  ViewDZ;
+  float  ViewXY[2];
+  float  ViewZ;
+  float  GLOW_STRENGTH;
+  float  GLOW_FALLOFF;
+  int    NAME;
+
+  int    width,height;
+  int    compOrder;
+
+]]
+-- /*
+
+
+
+-- // ------------------------------------------------------------------------
+-- DCTL kernel compatibility code
+-- // ------------------------------------------------------------------------
+
+-- */
+ShaderCompatibilityCode =
+[[
+
+
+#if defined(DEVICE_IS_METAL)
+  #define in
+  #define out thread
+  #define inout thread
+#else
+  #define in
+  #define out
+  #define inout
+#endif
+
+#undef USE_NATIVE_METAL_IMPL
+#undef USE_NATIVE_CUDA_IMPL
+#undef USE_NATIVE_OPENCL_IMPL
+
+  // 0 to use the generic implementations; 1 for Metal, OpenCL, Cuda specific code if existing
+
+  #if 1
+    #if defined(DEVICE_IS_METAL)
+      #define USE_NATIVE_METAL_IMPL   1
+    #elif defined(DEVICE_IS_CUDA)
+      #define USE_NATIVE_CUDA_IMPL    1
+    #elif defined(DEVICE_IS_OPENCL)
+      #define USE_NATIVE_OPENCL_IMPL  1
+    #endif
+  #endif
+
+  #if defined(USE_NATIVE_METAL_IMPL)
+
+    #define swi2(A,a,b)     (A).a##b
+    #define swi3(A,a,b,c)   (A).a##b##c
+
+    #define swi2S(a,b,c,d)   a.b##c = d
+
+  #else
+
+    #define swi2(A,a,b)     to_float2((A).a,(A).b)
+    #define swi3(A,a,b,c)   to_float3((A).a,(A).b,(A).c)
+
+    #define swi2S(a,b,c,d)   {float2 tmp = d; (a).b = tmp.x; (a).c = tmp.y;}
+
+  #endif
+
+// ----------------------------------------------------------------------------------------------------------
+// mat3 implementation
+// ----------------------------------------------------------------------------------------------------------
+
+#if defined(USE_NATIVE_METAL_IMPL)
+
+  typedef float3x3 mat3;
+
+  __DEVICE__ inline mat3 to_mat3( float a, float b, float c, float d, float e, float f, float g, float h, float i)
+  {
+    return mat3(a,b,c,d,e,f,g,h,i);
+  }
+
+  __DEVICE__ inline float3 mul_mat3_f3( mat3 B, float3 A) { return (B*A); }
+  __DEVICE__ inline mat3 mul_mat3_mat3( mat3 A, mat3 B) { return (A*B); }
+
+#else
+
+  typedef struct { float3 r0; float3 r1; float3 r2; } mat3;
+
+  __DEVICE__ inline mat3 to_mat3( float  a, float  b, float c,   float d, float e, float f,   float g, float h, float i)
+  {
+    mat3 t;
+    t.r0.x = a; t.r0.y = b; t.r0.z = c;
+    t.r1.x = d; t.r1.y = e; t.r1.z = f;
+    t.r2.x = g; t.r2.y = h; t.r2.z = i;
+    return t;
+  }
+
+__DEVICE__ inline float3 mul_mat3_f3( mat3 B, float3 A) {
+    float3 C;
+
+    C.x = A.x * B.r0.x + A.y * B.r1.x + A.z * B.r2.x;
+    C.y = A.x * B.r0.y + A.y * B.r1.y + A.z * B.r2.y;
+    C.z = A.x * B.r0.z + A.y * B.r1.z + A.z * B.r2.z;
+    return C;
+  }
+
+__DEVICE__ mat3 mul_mat3_mat3( mat3 B, mat3 A)
+{
+   float r[3][3];
+   float a[3][3] = {{A.r0.x, A.r0.y, A.r0.z},
+                    {A.r1.x, A.r1.y, A.r1.z},
+                    {A.r2.x, A.r2.y, A.r2.z}};
+   float b[3][3] = {{B.r0.x, B.r0.y, B.r0.z},
+                    {B.r1.x, B.r1.y, B.r1.z},
+                    {B.r2.x, B.r2.y, B.r2.z}};
+
+  for( int i = 0; i < 3; ++i)
+  {
+   for( int j = 0; j < 3; ++j)
+   {
+     r[i][j] = 0.0f;
+     for( int k = 0; k < 3; ++k)
+     {
+       r[i][j] = r[i][j] + a[i][k] * b[k][j];
+     }
+   }
+  }
+  mat3 R = to_mat3(r[0][0], r[0][1], r[0][2],
+                   r[1][0], r[1][1], r[1][2],
+                  r[2][0], r[2][1], r[2][2]);
+  return R;
+}
+#endif // end of mat3 implementation
+
+#if defined(USE_NATIVE_METAL_IMPL)
+
+ #define mod_f(a,b)  fmod((a),(b))
+
+ #define abs_f2(a) _fabs(a)
+ #define abs_f3(a) _fabs(a)
+ #define exp_f3(a) _expf((a))
+
+#else
+
+  #if defined(USE_NATIVE_OPENCL_IMPL)
+
+    #define reflect(I,N) (I-2.0f*dot(N,I)*N)
+
+    #define fract(a) ((a)-_floor(a))  // oder Pointer bauen: gentype fract(gentype x, gentype *itpr)
+
+ #define mod_f(a,b) _fmod(a,b)
+ #define abs_f2(a) fabs(a)
+ #define abs_f3(a) fabs(a)
+ #define exp_f3(a) _expf((a))
+
+ #else // Generic
+
+    #define fract(a) ((a)-_floor(a))
+
+ #define mod_f(a,b) ((a)-(b)*_floor((a)/(b)))
+ #define abs_f2(a) to_float2(_fabs((a).x), _fabs((a).y))
+ #define abs_f3(a) to_float3(_fabs((a).x), _fabs((a).y),_fabs((a).z))
+ #define exp_f3(a) to_float3(_expf((a).x), _expf((a).y),_expf((a).z))
+
+  #endif
+
+#endif
+
+
+]]
+-- /*
+
+
+
+-- // ------------------------------------------------------------------------
+-- DCTL kernel implementation
+-- // ------------------------------------------------------------------------
+
+-- */
+ShaderKernelCode =
+[[
+
+// ----------------------------------------------------------------------------------
+// - Image                                                                          -
+// ----------------------------------------------------------------------------------
+
+#define pi 3.1415926535897f
+
+
+/*
+    I wanna start making a tunnel with a grid of boxes or vexels well see.
+    I got inspired by the awakening of ultron, the scene was like a server
+    with cubes circuit style. But today I just saw some christmas gifts.
+
+    I usually spend a lot of time in the shapes, maybe this time I should
+    spend more time in matrerials and light and see how that goes.
+
+    The last shader looked like xmas gifts for me, to my wife it looked like
+    morgue, my ideal inspiration was more circuit, inside a computer kind of
+    thing so I think I should go with a transparent material, I've used an
+    interesting formula from Shane so maybe I'll use that one.
+
+    Okay this is looking good. I have 20fps extras to try to add more things.
+*/
+
+#define R iResolution
+
+// float3 to float.
+__DEVICE__ float hash31(float3 p){
+    return fract(_sinf(dot(p, to_float3(12.989f, 78.233f, 57.263f)))*43758.5453f);
+}
+
+// iq
+__DEVICE__ float sdBox( float3 p, float3 b )
+{
+  float3 q = abs_f3(p) - b;
+  return length(_fmaxf(q,to_float3_s(0.0f))) + _fminf(_fmaxf(q.x,_fmaxf(q.y,q.z)),0.0f);
+}
+
+// @Shane
+// Speaking of lazy, here's some global glow variables. :D
+// Glow: XYZ is for color (unused), and W is for individual
+// blocks.
+//float3 gID;
+//float gCore;
+//
+//float gCoreD;
+//float3 gCoreID;
+//
+//float4 gGlow = to_float4(0);
+
+
+// Create the wall of boxes, I should use some mirrors, the wall seems kind of
+// empty so maybe I'll try something else.
+__DEVICE__ float map(float3 p, inout float4 *gGlow, inout float *gCore, inout float *gCoreD, inout float3 *gCoreID, inout float3 *gID, float iTime)
+{
+  
+    float3 p1 = p, p2 = p;
+
+    float2 a = abs_f2(swi2(p1,x,y));
+
+    // put the nearer wall on y, so every wall becomes the same wall
+    //if (a.x > a.y) a = swi2(a,y,x);
+    swi2S(p1,x,y, a);
+    p1.y -= 8.0f;
+
+    p1.y = _fabs(p1.y) - 4.0f;
+
+    // cells
+    float celx = 2.0f, celz = 2.0f;
+
+    float2 id1 = _floor(swi2(p1,x,z)/celx) + 0.5f;
+
+    // repetition
+    p1 = to_float3(
+            mod_f(p1.x, celx) - 0.5f*celx,
+            p1.y,
+            mod_f(p1.z, celx) - 0.5f*celx
+            );
+
+
+    // another way to have more boxes in the background might use it later
+    p2.x = _fabs(p2.x) - 5.0f;
+
+    // side boxes repeat in y z,
+    float2 id2 = _floor(to_float2((p2.y + 4.0f)/celz, p2.z/celx)) + 0.5f;
+
+    // repetition
+    p2 = to_float3(
+            p2.x + 0.0f,
+            mod_f(p2.y, celz) - 0.5f*celz,
+            mod_f(p2.z, celx) - 0.5f*celx
+            );
+
+    // height
+    float h1 = hash31(to_float3_aw(id1, 1.0f)) * 0.5f + 0.6f,
+          h2 = hash31(to_float3_aw(id2, 2.0f)) * 0.5f + 0.4f;
+
+
+    // lights animation.
+    (*gGlow).w = smoothstep(0.992f, 0.997f, _sinf(h1*6.2831f + iTime/4.0f)*0.5f + 0.5f);
+
+    //gGlow.w = rnd>.05? 0.0f : 1.0f; // Static version.
+
+    // boxes
+    float d1 = _fabs(sdBox(p1,to_float3(h2,h1,0.5f))) - 0.01f;
+    float d4 = _fabs(sdBox(p1,to_float3(0.7f/4.0f,h1/4.0f,0.5f/4.0f))) - 0.0f;
+
+    // remove the boxes overlapping
+    if (id1.x < 3.0f && id1.x > 2.0f){ d1 = 1e5f; d4 = 1e5f;}
+
+    // left right
+    float d2 = _fabs(sdBox(p2,to_float3(h2, h1,0.5f))) -0.01f;
+    float d3 = _fabs(sdBox(p2,to_float3(h2/3.0f, 0.2f,0.15f))) -0.0f;
+
+    // the core counts for its own cell too
+    *gID = _fminf(d1,d4) < _fminf(d2,d3) ? to_float3_aw(id1, 1.0f) : to_float3_aw(id2, 2.0f);
+
+    // is the core closer than the glass?
+    *gCore = _fminf(d3,d4) < _fminf(d1,d2) ? 1.0f : 0.0f;
+
+    // nearest core and its cell, for its light
+    *gCoreD = _fminf(d3, d4);
+    *gCoreID = d4 < d3 ? to_float3_aw(id1, 1.0f) : to_float3_aw(id2, 2.0f);
+
+    return _fminf(_fminf(_fminf(d1,d4),d3),d2);
+}
+
+//const float3  GLOW_COLOR   = to_float3(1.00f, 0.185f, 0.060f);
+//const float GLOW_STRENGTH= 0.040f;
+//const float GLOW_FALLOFF = 220.0f;
+
+__KERNEL__ void Day584Fuse(__CONSTANTREF__ Params*  params, __TEXTURE2D_WRITE__ destinationTexture)
+{
+   DEFINE_KERNEL_ITERATORS_XY(fusion_x, fusion_y);
+
+   if (fusion_x >= params->width || fusion_y >= params->height)
+     return;
+
+  float2 iResolution = to_float2(params->iResolution[0], params->iResolution[1]);
+  float  iTime       = params->iTime;
+  float4 iMouse      = to_float4(params->iMouse[0],params->iMouse[1],params->iMouse[2],params->iMouse[3]);
+  float4 O   = to_float4_s(0.0f);
+  float2 I   = to_float2(fusion_x,fusion_y);
+
+
+  bool   FOG = params->FOG;
+  bool   Option = params->Option;
+  float4 Glow_Color = to_float4(params->Glow_Color[0], params->Glow_Color[1], params->Glow_Color[2], params->Glow_Color[3]);
+  float4 Core_Color1 = to_float4(params->Core_Color1[0], params->Core_Color1[1], params->Core_Color1[2], params->Core_Color1[3]);
+  float4 Core_Color2 = to_float4(params->Core_Color2[0], params->Core_Color2[1], params->Core_Color2[2], params->Core_Color2[3]);
+  float4 Albedo_Color1 = to_float4(params->Albedo_Color1[0], params->Albedo_Color1[1], params->Albedo_Color1[2], params->Albedo_Color1[3]);
+  float4 Albedo_Color2 = to_float4(params->Albedo_Color2[0], params->Albedo_Color2[1], params->Albedo_Color2[2], params->Albedo_Color2[3]);
+  float4 Opt_Color1 = to_float4(params->Opt_Color1[0], params->Opt_Color1[1], params->Opt_Color1[2], params->Opt_Color1[3]);
+  float4 Opt_Color2 = to_float4(params->Opt_Color2[0], params->Opt_Color2[1], params->Opt_Color2[2], params->Opt_Color2[3]);
+  float2 ViewDXY = to_float2(params->ViewDXY[0], params->ViewDXY[1]);
+  float  ViewDZ = params->ViewDZ;
+  float2 ViewXY = to_float2(params->ViewXY[0], params->ViewXY[1]);
+  float  ViewZ = params->ViewZ;
+  float  GLOW_STRENGTH = params->GLOW_STRENGTH;
+  float  GLOW_FALLOFF = params->GLOW_FALLOFF;
+  int    NAME = params->NAME;
+
+  // --------
+    I+=0.5f;
+
+    float3 gID;
+    float gCore;
+
+    float gCoreD;
+    float3 gCoreID;
+
+    float4 gGlow = to_float4_s(0);
+
+    const float3  GLOW_COLOR  = swi3(Glow_Color,x,y,z);//to_float3(1.00f, 0.185f, 0.060f);
+    //const float GLOW_STRENGTH= 0.040f;
+    //const float GLOW_FALLOFF = 220.0f;
+
+
+    float2 uv = (2.0f * I - R) / R.y;
+
+    float3 ro = to_float3(0,0,-iTime*3.0f) + to_float3_aw(ViewXY, ViewZ),
+           rd = normalize(to_float3_aw(uv, -1) + to_float3_aw(ViewDXY, ViewDZ)), p, col=to_float3(0,0,0.1f);
+
+    //############### 3D Mouse-Rotation des Objektes ##############
+    float crz = (iMouse.x - iResolution.x / 2.0f) / iResolution.x * pi;
+    float crx = (iMouse.y - iResolution.y / 2.0f) / iResolution.y * pi;
+
+    mat3 m = mul_mat3_mat3(to_mat3(_cosf(crz), 0.0f, _sinf(crz), 0.0f, 1.0f, 0.0f, -_sinf(crz), 0.0f, _cosf(crz)) ,
+                           to_mat3(1.0f, 0.0f, 0.0f, 0.0f, _cosf(crx), _sinf(crx), 0.0f, -_sinf(crx), _cosf(crx)));
+
+    if(iMouse.z > 0.0f)
+    {
+        ro = mul_mat3_f3(m , ro);
+        rd = mul_mat3_f3(m , rd);
+    }
+    //#############################################################
+
+
+    float dt = 0.0f;
+
+    // Zero out the glow.
+    float3 glow = to_float3_s(0);
+
+
+    // @Shane transparency
+    // Ray distance, bail out layer number, surface distance and normalized accumulated distance.
+    float t=0.0f, layers=0.0f, d, aD, sOne, sTwo;
+
+    // Unit ray jitter is another way to hide artifacts. It can also trick the viewer into believing
+    // something hard core, like global illumination, is happening. :)
+    rd *= 0.985f + hash31(rd)*0.05f;
+
+    // Surface distance threshold. Smaller numbers give a sharper object. I deliberately
+    // wanted some blur, so bumped it up slightly.
+    float thD = 0.015f; // + smoothstep(-0.2f, 0.2f, _sinf(iTime*1.75f - 3.14159f*0.4f))*0.025f;
+
+    // add a refraction ray direction
+    float3 refRd = to_float3_s(0);
+
+    // save the glow now, before calcNormal calls map again
+    //vec3 svGlow = swi3(*gGlow,x,y,z);
+
+    for(int i = 0; i<70; i++)
+    {
+        // Break conditions. Anything that can help you bail early usually increases frame rate.
+        if(layers>20.0f || col.x<0.0f || dt>20.0f) break;
+
+        p = ro + rd*dt;
+
+        float h = map(p, &gGlow, &gCore, &gCoreD, &gCoreID, &gID, iTime);
+
+        // nearest core's color: same +70.0f seed as the cores
+        float3 coreCol = hash31(gCoreID + to_float3(0, 0, 70.0f)) > 0.5f ? swi3(Core_Color1,x,y,z) : swi3(Core_Color2,x,y,z);//to_float3(1.0f, 0.12f, 0.04f) : to_float3(0.1f, 0.45f, 1.0f);
+
+        // If we get within a certain distance of the surface, accumulate some surface values.
+        // Values further away have less influence on the total.
+        //
+        // aD - Accumulated distance. I interpolated aD on a whim (see below), because it seemed
+        // to look nicer.
+        //
+        // 1/.(1.0f + t*t*0.25f) - Basic distance attenuation. Feel free to substitute your own.
+        // Normalized distance from the surface threshold value to our current isosurface value.
+        // this is an abs value function going down from 1 on the y ^ axis at 0 on the x
+        // axis between .02
+        aD = (thD-_fabs(h)*5.0f/15.0f)/thD;
+
+        if(aD>0.0f) {
+            // one random number per box picks the glass color
+            float m = hash31(gID);
+            // dim glass, lit by its core, fading with distance
+
+            float3 albedo = to_float3_s(1);//to_float3(0.9f,0,0.2f);
+            if(Option)
+            {
+              if (m > 0.5f) albedo = swi3(Opt_Color1,x,y,z);//to_float3(0.1f, 0.8f, 0.9f);
+              if (m > 0.7f) albedo = swi3(Opt_Color2,x,y,z);//to_float3(0.4f, 0.15f, 0.9f);
+            }
+
+            // two more random numbers per box; new seeds so glow doesn't follow color
+            float s = hash31(gID + to_float3(0, 0, 50.0f)),
+                  r = hash31(gID + to_float3(0, 0, 20.0f));
+
+            // some boxes will glow now
+            float w = 0.1f + 0.3f*_sinf(iTime*6.0f + r*6.2831f),
+                  g = step(0.5f, s)*smoothstep(0.1f, 0.5f, w);
+
+            // cores glow red or blue; own seed per box
+            if (gCore > 0.5f) {
+                float c = hash31(gID + to_float3(0, 0, 70.0f));
+                albedo = c > 0.5f ? swi3(Albedo_Color1,x,y,z)*2.5f * (0.5f + 5.0f*g)           //to_float3(1.0f, 0.12f, 0.04f)
+                                  : swi3(Albedo_Color2,x,y,z)*2.5f *(0.5f + 5.0f*g);           //to_float3(0.1f, 0.45f, 1.0f)*
+            }
+            // Smoothly interpolate the accumulated surface distance value, then apply some
+            // basic falloff (fog, if you prefer) using the camera to surface distance, "t."
+            // glow only brightens this layer, so add it and never multiply col
+            col += albedo*aD*aD*(5.0f - 2.0f*aD) / (1.0f + dt*dt*0.2f)*0.31f *(0.2f + 1.0f*g);
+
+            layers++;
+        }
+        // one step size, used by the glow and the march
+        float stp = _fmaxf(_fabs(h)*0.5f, thD*1.2f),
+
+        // glowing parameters
+        dFrame  = gCoreD,
+        fall    = 2.0f / (1.0f + dFrame*dFrame*GLOW_FALLOFF),
+        mask    = smoothstep(2.0f, 0.0f, _fabs(dFrame));
+
+        col += coreCol*40.0f*stp*fall*mask / (1.0f + dt*dt*0.2f);
+
+        dt += stp;
+    }
+
+    // fog
+    if(FOG)
+      col = _mix(col, to_float3(0,0,0.1f), 1.0f - _expf(-0.0001f * dt * dt * dt));
+    col = 1.0f - exp_f3( -col );
+    O = to_float4_aw(col,1);
+
+  _tex2DVec4Write(destinationTexture, fusion_x, fusion_y, O);
+}
+]]
+-- /*
+
+
+
+-- // ------------------------------------------------------------------------
+-- // Create
+-- // ------------------------------------------------------------------------
+
+function Create()
+
+  ShaderFuse.begin_create()
+
+  ----- Inspector Panel Controls
+
+  
+  -- Speed Slider
+  
+  InFrequency = self:AddInput("Speedup", "speed", {
+    LINKID_DataType    = "Number",
+    INPID_InputControl = "SliderControl",
+    INP_Default        = 1.0,
+    INP_MinScale 	     = 0.0,
+    INP_MaxScale 	     = 5.0,
+    SLCS_LowName       = "stop",
+    SLCS_HighName      = "5x",
+  })
+  
+  -- iMouse Controls
+  
+  InMouseXY = self:AddInput("iMouse.xy", "iMouseXY", {
+    LINKID_DataType = "Point",
+    INPID_InputControl = "OffsetControl",
+    INP_DoNotifyChanged  = false,
+    --INP_Passive = true,
+    INPID_PreviewControl = "CrosshairControl",
+  })
+  
+  InMouseZW = self:AddInput("iMouse.zw", "iMouseZW", {
+    LINKID_DataType = "Point",
+    INPID_InputControl = "OffsetControl",
+    INP_DoNotifyChanged  = false,
+    --INP_Passive = true,
+    INPID_PreviewControl = "CrosshairControl",
+    INP_Disabled = true,
+  })
+  
+  InMouseDrag = self:AddInput("Mouse Button Pressed", "iMouseClick", {
+    LINKID_DataType = "Number",
+    INPID_InputControl = "CheckboxControl",
+    INP_DoNotifyChanged  = false,
+    --INP_Passive = true,
+    INP_MinScale = 0,
+    INP_MaxScale = 1,
+    INP_Default = 0,
+  })
+  InFOGCheckbox = self:AddInput("FOG", "FOG", {
+    LINKID_DataType     = "Number",
+    INPID_InputControl  = "CheckboxControl",
+    INP_Integer         = true,
+    INP_Default         = 0,
+  })
+
+  InOptionCheckbox = self:AddInput("Option", "Option", {
+    LINKID_DataType     = "Number",
+    INPID_InputControl  = "CheckboxControl",
+    INP_Integer         = true,
+    INP_Default         = 0,
+  })
+
+self:BeginControlNest("Colors", "Colors", false, {})
+  self:BeginControlNest("Glow_Color", "Glow_Color", true, {})
+
+    ctrl_grp_cnt = (ctrl_grp_cnt==nil) and 1 or (ctrl_grp_cnt+1)
+
+    attrs = {
+      ICS_Name = "Glow_Color",
+      LINKID_DataType = "Number",
+      INPID_InputControl = "ColorControl",
+      INP_MinScale = 0.0,
+      INP_MaxScale = 1.0,
+      IC_ControlGroup = ctrl_grp_cnt,
+    }
+
+    InGlow_ColorColorR = self:AddInput("Red",   "Glow_ColorRed",   { INP_Default  = 1.00, IC_ControlID = 0, attrs})
+    InGlow_ColorColorG = self:AddInput("Green", "Glow_ColorGreen", { INP_Default  = 0.185, IC_ControlID = 1, attrs})
+    InGlow_ColorColorB = self:AddInput("Blue",  "Glow_ColorBlue",  { INP_Default  = 0.060, IC_ControlID = 2, attrs})
+    InGlow_ColorColorA = self:AddInput("Alpha", "Glow_ColorAlpha", { INP_Default  = 1.0, IC_ControlID = 3, attrs})
+
+  self:EndControlNest()
+
+  self:BeginControlNest("Core_Color1", "Core_Color1", true, {})
+
+    ctrl_grp_cnt = (ctrl_grp_cnt==nil) and 1 or (ctrl_grp_cnt+1)
+
+    attrs = {
+      ICS_Name = "Core_Color1",
+      LINKID_DataType = "Number",
+      INPID_InputControl = "ColorControl",
+      INP_MinScale = 0.0,
+      INP_MaxScale = 1.0,
+      IC_ControlGroup = ctrl_grp_cnt,
+    }
+
+    InCore_Color1ColorR = self:AddInput("Red",   "Core_Color1Red",   { INP_Default  = 1.0, IC_ControlID = 0, attrs})
+    InCore_Color1ColorG = self:AddInput("Green", "Core_Color1Green", { INP_Default  = 0.12, IC_ControlID = 1, attrs})
+    InCore_Color1ColorB = self:AddInput("Blue",  "Core_Color1Blue",  { INP_Default  = 0.04, IC_ControlID = 2, attrs})
+    InCore_Color1ColorA = self:AddInput("Alpha", "Core_Color1Alpha", { INP_Default  = 1.0, IC_ControlID = 3, attrs})
+
+  self:EndControlNest()
+
+  self:BeginControlNest("Core_Color2", "Core_Color2", true, {})
+
+    ctrl_grp_cnt = (ctrl_grp_cnt==nil) and 1 or (ctrl_grp_cnt+1)
+
+    attrs = {
+      ICS_Name = "Core_Color2",
+      LINKID_DataType = "Number",
+      INPID_InputControl = "ColorControl",
+      INP_MinScale = 0.0,
+      INP_MaxScale = 1.0,
+      IC_ControlGroup = ctrl_grp_cnt,
+    }
+
+    InCore_Color2ColorR = self:AddInput("Red",   "Core_Color2Red",   { INP_Default  = 0.1, IC_ControlID = 0, attrs})
+    InCore_Color2ColorG = self:AddInput("Green", "Core_Color2Green", { INP_Default  = 0.45, IC_ControlID = 1, attrs})
+    InCore_Color2ColorB = self:AddInput("Blue",  "Core_Color2Blue",  { INP_Default  = 1.0, IC_ControlID = 2, attrs})
+    InCore_Color2ColorA = self:AddInput("Alpha", "Core_Color2Alpha", { INP_Default  = 1.0, IC_ControlID = 3, attrs})
+
+  self:EndControlNest()
+
+  self:BeginControlNest("Albedo_Color1", "Albedo_Color1", true, {})
+
+    ctrl_grp_cnt = (ctrl_grp_cnt==nil) and 1 or (ctrl_grp_cnt+1)
+
+    attrs = {
+      ICS_Name = "Albedo_Color1",
+      LINKID_DataType = "Number",
+      INPID_InputControl = "ColorControl",
+      INP_MinScale = 0.0,
+      INP_MaxScale = 1.0,
+      IC_ControlGroup = ctrl_grp_cnt,
+    }
+
+    InAlbedo_Color1ColorR = self:AddInput("Red",   "Albedo_Color1Red",   { INP_Default  = 1.0, IC_ControlID = 0, attrs})
+    InAlbedo_Color1ColorG = self:AddInput("Green", "Albedo_Color1Green", { INP_Default  = 0.12, IC_ControlID = 1, attrs})
+    InAlbedo_Color1ColorB = self:AddInput("Blue",  "Albedo_Color1Blue",  { INP_Default  = 0.04, IC_ControlID = 2, attrs})
+    InAlbedo_Color1ColorA = self:AddInput("Alpha", "Albedo_Color1Alpha", { INP_Default  = 1.0, IC_ControlID = 3, attrs})
+
+  self:EndControlNest()
+
+  self:BeginControlNest("Albedo_Color2", "Albedo_Color2", true, {})
+
+    ctrl_grp_cnt = (ctrl_grp_cnt==nil) and 1 or (ctrl_grp_cnt+1)
+
+    attrs = {
+      ICS_Name = "Albedo_Color2",
+      LINKID_DataType = "Number",
+      INPID_InputControl = "ColorControl",
+      INP_MinScale = 0.0,
+      INP_MaxScale = 1.0,
+      IC_ControlGroup = ctrl_grp_cnt,
+    }
+
+    InAlbedo_Color2ColorR = self:AddInput("Red",   "Albedo_Color2Red",   { INP_Default  = 0.1, IC_ControlID = 0, attrs})
+    InAlbedo_Color2ColorG = self:AddInput("Green", "Albedo_Color2Green", { INP_Default  = 0.45, IC_ControlID = 1, attrs})
+    InAlbedo_Color2ColorB = self:AddInput("Blue",  "Albedo_Color2Blue",  { INP_Default  = 1.0, IC_ControlID = 2, attrs})
+    InAlbedo_Color2ColorA = self:AddInput("Alpha", "Albedo_Color2Alpha", { INP_Default  = 1.0, IC_ControlID = 3, attrs})
+
+  self:EndControlNest()
+
+  self:BeginControlNest("Opt_Color1", "Opt_Color1", true, {})
+
+    ctrl_grp_cnt = (ctrl_grp_cnt==nil) and 1 or (ctrl_grp_cnt+1)
+
+    attrs = {
+      ICS_Name = "Opt_Color1",
+      LINKID_DataType = "Number",
+      INPID_InputControl = "ColorControl",
+      INP_MinScale = 0.0,
+      INP_MaxScale = 1.0,
+      IC_ControlGroup = ctrl_grp_cnt,
+    }
+
+    InOpt_Color1ColorR = self:AddInput("Red",   "Opt_Color1Red",   { INP_Default  = 0.1, IC_ControlID = 0, attrs})
+    InOpt_Color1ColorG = self:AddInput("Green", "Opt_Color1Green", { INP_Default  = 0.8, IC_ControlID = 1, attrs})
+    InOpt_Color1ColorB = self:AddInput("Blue",  "Opt_Color1Blue",  { INP_Default  = 0.9, IC_ControlID = 2, attrs})
+    InOpt_Color1ColorA = self:AddInput("Alpha", "Opt_Color1Alpha", { INP_Default  = 1.0, IC_ControlID = 3, attrs})
+
+  self:EndControlNest()
+
+  self:BeginControlNest("Opt_Color2", "Opt_Color2", true, {})
+
+    ctrl_grp_cnt = (ctrl_grp_cnt==nil) and 1 or (ctrl_grp_cnt+1)
+
+    attrs = {
+      ICS_Name = "Opt_Color2",
+      LINKID_DataType = "Number",
+      INPID_InputControl = "ColorControl",
+      INP_MinScale = 0.0,
+      INP_MaxScale = 1.0,
+      IC_ControlGroup = ctrl_grp_cnt,
+    }
+
+    InOpt_Color2ColorR = self:AddInput("Red",   "Opt_Color2Red",   { INP_Default  = 0.4, IC_ControlID = 0, attrs})
+    InOpt_Color2ColorG = self:AddInput("Green", "Opt_Color2Green", { INP_Default  = 0.15, IC_ControlID = 1, attrs})
+    InOpt_Color2ColorB = self:AddInput("Blue",  "Opt_Color2Blue",  { INP_Default  = 0.9, IC_ControlID = 2, attrs})
+    InOpt_Color2ColorA = self:AddInput("Alpha", "Opt_Color2Alpha", { INP_Default  = 1.0, IC_ControlID = 3, attrs})
+
+  self:EndControlNest()
+  self:EndControlNest()
+
+  InViewDXYPoint = self:AddInput("ViewDXY", "ViewDXY", {
+      LINKID_DataType    = "Point",
+      INPID_InputControl = "OffsetControl",
+      INPID_PreviewControl  = "CrosshairControl",
+      INP_DefaultX          = 0.0,
+      INP_DefaultY          = 0.0,
+  })
+
+  InViewDZSlider = self:AddInput("ViewDZ", "ViewDZ", {
+          LINKID_DataType    = "Number",
+          INPID_InputControl = "SliderControl",
+          INP_MinScale       = -10.0,
+          INP_MaxScale       = 10.0,
+          INP_Default        = 0.0,
+      })
+
+  InViewXYPoint = self:AddInput("ViewXY", "ViewXY", {
+      LINKID_DataType    = "Point",
+      INPID_InputControl = "OffsetControl",
+      INPID_PreviewControl  = "CrosshairControl",
+      INP_DefaultX          = 0.0,
+      INP_DefaultY          = 0.0,
+  })
+
+  InViewZSlider = self:AddInput("ViewZ", "ViewZ", {
+          LINKID_DataType    = "Number",
+          INPID_InputControl = "SliderControl",
+          INP_MinScale       = -10.0,
+          INP_MaxScale       = 10.0,
+          INP_Default        = 0.0,
+      })
+
+  InGLOW_STRENGTHSlider = self:AddInput("GLOW_STRENGTH", "GLOW_STRENGTH", {
+          LINKID_DataType    = "Number",
+          INPID_InputControl = "SliderControl",
+          INP_MinScale       = -1.0,
+          INP_MaxScale       = 1.0,
+          INP_Default        = 0.040,
+      })
+
+  InGLOW_FALLOFFSlider = self:AddInput("GLOW_FALLOFF", "GLOW_FALLOFF", {
+          LINKID_DataType    = "Number",
+          INPID_InputControl = "SliderControl",
+          INP_MinScale       = -1.0,
+          INP_MaxScale       = 500.0,
+          INP_Default        = 220.0,
+      })
+
+  InNAMESlider = self:AddInput("NAME", "NAME", {
+      LINKID_DataType    = "Number",
+      INPID_InputControl = "SliderControl",
+      INP_MinScale       = 0,
+      INP_MaxScale       = 5,
+      INP_Default        = 1,
+      INP_Integer        = true,
+  })
+
+
+
+  Sep3 = self:AddInput(string.rep("_", 152), "Separator3", {
+    LINKID_DataType     = "Text",
+    INPID_InputControl  = "LabelControl",
+    INP_External        = false,
+    INP_Passive         = true,
+    IC_Visible          = true,
+    INP_DoNotifyChanged = true,
+    IC_NoLabel          = true,
+  })
+  
+  ----- Size & Depth
+  InSize = self:AddInput("Size", "Size_Fuse", {
+    LINKID_DataType  = "Number",
+    INPID_InputControl = "ComboControl",
+	  INP_DoNotifyChanged = true,
+    INP_Default        = 0,
+    INP_Integer        = true,
+    ICD_Width          = 1,
+	  { CCS_AddString  = "Default", },
+    { CCS_AddString  = "Manually", },
+	  { CCS_AddString  = "Image0", },
+    { CCS_AddString  = "1920x1080", },
+	  { CCS_AddString  = "1200x675", },
+	  { CCS_AddString  = "800x450", },
+	  { CCS_AddString  = "640x360", },
+    CC_LabelPosition = "Horizontal",
+	  ICS_ControlPage  = "Image",
+  })
+  
+  InWidth = self:AddInput("Width", "_Width", {
+		LINKID_DataType 	= "Number",
+		INPID_InputControl 	= "SliderControl",
+		INP_Default 		= 1920,
+		INP_Integer     = true,
+		INP_MinScale 		= 0,
+		INP_MaxScale 		= 4096,
+	})
+	InHeight = self:AddInput("Height", "_Height", {
+		LINKID_DataType 	= "Number",
+		INPID_InputControl 	= "SliderControl",
+		INP_Default 		= 1080,
+		INP_Integer     = true,
+		INP_MinScale 		= 0,
+		INP_MaxScale 		= 4096,
+	})
+  
+  InDepth = self:AddInput("Depth_Fuse", "Depth_Fuse", {
+    LINKID_DataType  = "Number",
+    INPID_InputControl = "ComboControl",
+	  INP_DoNotifyChanged = true,
+    INP_Default      = 0,
+    INP_Integer      = true,
+    ICD_Width        = 1,
+    { CCS_AddString  = "Default", },
+	  { CCS_AddString  = "int8", },
+	  { CCS_AddString  = "int16", },
+    { CCS_AddString  = "float16", },
+    { CCS_AddString  = "float32", },
+    CC_LabelPosition = "Horizontal",
+	  ICS_ControlPage  = "Image",
+  })
+  
+  InMyWidth = self:FindInput("Width")
+	InMyWidth:SetAttrs({ IC_Visible = false })
+	InMyHeight = self:FindInput("Height")
+	InMyHeight:SetAttrs({ IC_Visible = false })
+	InMyDepth = self:FindInput("Depth")
+	InMyDepth:SetAttrs({ IC_Visible = false }) 
+
+  ----- In/Out
+
+
+  OutImage = self:AddOutput("Output", "Output", {
+    LINKID_DataType = "Image",
+    LINK_Main       = 1,
+  })
+
+
+  ShaderFuse.end_create()
+
+end
+
+
+
+-- // ------------------------------------------------------------------------
+-- // Process
+-- // ------------------------------------------------------------------------
+
+function Process(req)
+
+	-- Imagesize and Depth
+  if (InSize:GetValue(req).Value >= 1) then
+		if (InSize:GetValue(req).Value == 2) then
+			if (InChannel0:GetValue(req) ~= nil) then
+			   Width = InChannel0:GetValue(req).Width
+			   Height = InChannel0:GetValue(req).Height
+			end
+		else
+			Width = InWidth:GetValue(req).Value
+			Height = InHeight:GetValue(req).Value 
+		end
+	end	
+  
+  -- Alle ( int und float )
+  if (InDepth:GetValue(req).Value > 0) then
+	  if InDepth:GetValue(req).Value == 1 then 
+	    SourceDepth = 5 
+    else 
+	    if InDepth:GetValue(req).Value == 2 then 
+	        SourceDepth = 6 
+	    else 
+	        if InDepth:GetValue(req).Value == 3 then 
+ 		        SourceDepth = 7 
+		    	else
+			      SourceDepth = 8
+	        end
+		  end
+	  end
+	end
+
+  local imgattrs = {
+    IMG_Document = self.Comp,
+    { IMG_Channel = "Red", },
+    { IMG_Channel = "Green", },
+    { IMG_Channel = "Blue", },
+    { IMG_Channel = "Alpha", },
+    IMG_Width  = Width,
+    IMG_Height = Height,
+    IMG_XScale = XAspect,
+    IMG_YScale = YAspect,
+    IMAT_OriginalWidth  = realwidth, -- nil !?!
+    IMAT_OriginalHeight = realheight, -- nil !?!
+    IMG_Quality = not req:IsQuick(),
+    IMG_MotionBlurQuality = not req:IsNoMotionBlur(),
+    IMG_DeferAlloc = true,
+    IMG_ProxyScale = ( (not req:IsStampOnly()) and 1 or nil),
+    IMG_Depth = ( (SourceDepth~=0) and SourceDepth or nil   )
+  }
+
+  local dst   = Image(imgattrs)
+  local black = Pixel({R=0,G=0,B=0,A=0})
+  dst:Fill(black)
+
+
+  if req:IsPreCalc() then
+    local out = Image({IMG_Like = dst, IMG_NoData = true})
+    OutImage:Set(req, out)
+    return
+  end
+
+  node = DVIPComputeNode(req,
+    "Day584Fuse", ShaderCompatibilityCode..ShaderKernelCode,
+    "Params", ShaderParameters
+  )
+
+  -- Extern texture or create a new one
+
+  -- DCTL parameters
+  local framerate = self.Comp:GetPrefs("Comp.FrameFormat.Rate")
+
+  local params = {}
+
+  params = node:GetParamBlock(ShaderParameters)
+
+  params.iResolution[0] = dst.Width
+  params.iResolution[1] = dst.Height
+  params.iTime = (req.Time / framerate) * InFrequency:GetValue(req).Value
+  
+  -- iMouse
+  
+  local mouse_xy  = InMouseXY:GetValue(req)
+  local mouse_zw  = InMouseZW:GetValue(req)
+  
+  params.iMouse[0] = mouse_xy.X
+  params.iMouse[1] = mouse_xy.Y
+  params.iMouse[2] = mouse_zw.X
+  params.iMouse[3] = mouse_zw.Y
+  
+  if InMouseDrag:GetValue(req).Value ~= 0 then
+    if params.iMouse[2]==-1 and params.iMouse[3]==-1 then
+      params.iMouse[2]=params.iMouse[0]
+      params.iMouse[3]=params.iMouse[1]
+    end
+  else
+    params.iMouse[2] = -1
+    params.iMouse[3] = -1
+  end
+  
+  if mouse_zw.X ~= params.iMouse[2] or mouse_zw.Y ~= params.iMouse[3] then
+    InMouseZW:SetAttrs({INP_Disabled=false})
+    InMouseZW:SetSource(Point(params.iMouse[2],params.iMouse[3]),0,0)
+    InMouseZW:SetAttrs({INP_Disabled=true})
+  end
+  
+  params.iMouse[0] = params.iMouse[0] * Width
+  params.iMouse[1] = params.iMouse[1] * Height
+  if params.iMouse[2] == -1 and params.iMouse[3] == -1 then
+    params.iMouse[2] = 0
+    params.iMouse[3] = 0
+  else
+    params.iMouse[2] = params.iMouse[2] * Width
+    params.iMouse[3] = params.iMouse[3] * Height
+  end
+
+  params.FOG = InFOGCheckbox:GetValue(req).Value
+  params.Option = InOptionCheckbox:GetValue(req).Value
+  params.Glow_Color = {
+    InGlow_ColorColorR:GetValue(req).Value,
+    InGlow_ColorColorG:GetValue(req).Value,
+    InGlow_ColorColorB:GetValue(req).Value,InGlow_ColorColorA:GetValue(req).Value
+  }
+  params.Core_Color1 = {
+    InCore_Color1ColorR:GetValue(req).Value,
+    InCore_Color1ColorG:GetValue(req).Value,
+    InCore_Color1ColorB:GetValue(req).Value,InCore_Color1ColorA:GetValue(req).Value
+  }
+  params.Core_Color2 = {
+    InCore_Color2ColorR:GetValue(req).Value,
+    InCore_Color2ColorG:GetValue(req).Value,
+    InCore_Color2ColorB:GetValue(req).Value,InCore_Color2ColorA:GetValue(req).Value
+  }
+  params.Albedo_Color1 = {
+    InAlbedo_Color1ColorR:GetValue(req).Value,
+    InAlbedo_Color1ColorG:GetValue(req).Value,
+    InAlbedo_Color1ColorB:GetValue(req).Value,InAlbedo_Color1ColorA:GetValue(req).Value
+  }
+  params.Albedo_Color2 = {
+    InAlbedo_Color2ColorR:GetValue(req).Value,
+    InAlbedo_Color2ColorG:GetValue(req).Value,
+    InAlbedo_Color2ColorB:GetValue(req).Value,InAlbedo_Color2ColorA:GetValue(req).Value
+  }
+  params.Opt_Color1 = {
+    InOpt_Color1ColorR:GetValue(req).Value,
+    InOpt_Color1ColorG:GetValue(req).Value,
+    InOpt_Color1ColorB:GetValue(req).Value,InOpt_Color1ColorA:GetValue(req).Value
+  }
+  params.Opt_Color2 = {
+    InOpt_Color2ColorR:GetValue(req).Value,
+    InOpt_Color2ColorG:GetValue(req).Value,
+    InOpt_Color2ColorB:GetValue(req).Value,InOpt_Color2ColorA:GetValue(req).Value
+  }
+  params.ViewDXY = {InViewDXYPoint:GetValue(req).X,InViewDXYPoint:GetValue(req).Y}
+  params.ViewDZ = InViewDZSlider:GetValue(req).Value
+  params.ViewXY = {InViewXYPoint:GetValue(req).X,InViewXYPoint:GetValue(req).Y}
+  params.ViewZ = InViewZSlider:GetValue(req).Value
+  params.GLOW_STRENGTH = InGLOW_STRENGTHSlider:GetValue(req).Value
+  params.GLOW_FALLOFF = InGLOW_FALLOFFSlider:GetValue(req).Value
+  params.NAME = InNAMESlider:GetValue(req).Value
+  -- Resolution
+
+  params.width  = dst.Width
+  params.height = dst.Height
+
+  -- Per channel time and resolution
+  node:SetParamBlock(params)
+  node:AddSampler("RowSampler", TEX_FILTER_MODE_LINEAR,TEX_ADDRESS_MODE_MIRROR, TEX_NORMALIZED_COORDS_TRUE)
+  node:AddOutput("dst", dst)
+
+  local ok = node:RunSession(req)
+
+	if (not ok) then
+		dst = nil
+    dump(node:GetErrorLog())
+	end
+
+  OutImage:Set(req,dst)
+  
+  collectgarbage();
+end
+
+-- // ------------------------------------------------------------------------
+-- // Callback
+-- // ------------------------------------------------------------------------
+
+function NotifyChanged(inp, param, time)
+ 	if (param ~= nil) then
+
+		if inp == InSize then
+		  if param.Value == 1 then
+			  InWidth:SetAttrs({ IC_Visible = true })
+			  InHeight:SetAttrs({ IC_Visible = true })
+		  else
+			  InWidth:SetAttrs({ IC_Visible = false })
+			  InHeight:SetAttrs({ IC_Visible = false })
+		  end
+		  
+		  if param.Value == 3 then --1920x1080
+			  InWidth:SetSource(Number(1920),0,0)
+			  InHeight:SetSource(Number(1080),0,0)
+		  end
+		  if param.Value == 4 then --1200x675
+			  InWidth:SetSource(Number(1200),0,0)
+			  InHeight:SetSource(Number(675),0,0)
+		  end
+		  if param.Value == 5 then --800x450
+			  InWidth:SetSource(Number(800),0,0)
+			  InHeight:SetSource(Number(450),0,0)
+		  end
+ 	    if param.Value == 6 then --640x360
+		    InWidth:SetSource(Number(640),0,0)
+		    InHeight:SetSource(Number(360),0,0)
+		  end
+		end 
+
+ 	end
+end
+
+
+-- */

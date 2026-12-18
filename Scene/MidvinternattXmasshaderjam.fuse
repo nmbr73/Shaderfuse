@@ -1,0 +1,1680 @@
+--[[--/*
+
+  MidvinternattXmasshaderjam.fuse
+
+  Based on https://www.shadertoy.com/view/7fffWn a WebGL shader created by dathor.
+  Converted to DCTL and embeddet into a Lua Fuse by JiPi (https://www.youtube.com/c/JiPi_YT).
+  Place this file in your Fusion's and/or DaVinci Resolve's 'Fuses/' folder to use it.
+
+*/--]]--
+
+
+
+
+-- /*
+local ShaderFuse = require("Shaderfuse/ShaderFuse")
+ShaderFuse.init()
+
+
+
+-- // ------------------------------------------------------------------------
+-- // Registry declaration
+-- // ------------------------------------------------------------------------
+
+FuRegisterClass(ShaderFuse.FuRegister.Name, CT_SourceTool, {
+  ShaderFuse.FuRegister.Attributes,
+
+  REG_NoObjMatCtrls      = true,
+  REG_NoMotionBlurCtrls  = true,
+  REG_Source_GlobalCtrls = false,
+  REG_Source_SizeCtrls   = true,
+  REG_Source_AspectCtrls = true,
+  REG_Source_DepthCtrls  = true,
+  REG_OpNoMask           = true,
+  REG_TimeVariant        = true,
+  })
+
+
+
+-- // ------------------------------------------------------------------------
+-- // DCTL kernel parameters
+-- // ------------------------------------------------------------------------
+
+-- */
+ShaderParameters =
+[[
+
+  float  iResolution[2];
+  float  iTime;
+  float  iMouse[4];
+  int    iFrame;
+  float  ShadowTint[4];
+  float  HighlightTint[4];
+  float  RedTint[4];
+  float  ViewDXY[2];
+  float  ViewDZ;
+  float  ViewXY[2];
+  float  ViewZ;
+  float  GNOME_DIST;
+  float  GNOME_SCALE;
+  float  FOCAL_DIST;
+  float  DOF_APERTURE;
+  float  RADIAL_DOF_APERTURE;
+
+  int    width,height;
+  int    compOrder;
+
+]]
+-- /*
+
+
+
+-- // ------------------------------------------------------------------------
+-- DCTL kernel compatibility code
+-- // ------------------------------------------------------------------------
+
+-- */
+ShaderCompatibilityCode =
+[[
+
+
+#if defined(DEVICE_IS_METAL)
+  #define in
+  #define out thread
+  #define inout thread
+#else
+  #define in
+  #define out
+  #define inout
+#endif
+
+#undef USE_NATIVE_METAL_IMPL
+#undef USE_NATIVE_CUDA_IMPL
+#undef USE_NATIVE_OPENCL_IMPL
+
+  // 0 to use the generic implementations; 1 for Metal, OpenCL, Cuda specific code if existing
+
+  #if 1
+    #if defined(DEVICE_IS_METAL)
+      #define USE_NATIVE_METAL_IMPL   1
+    #elif defined(DEVICE_IS_CUDA)
+      #define USE_NATIVE_CUDA_IMPL    1
+    #elif defined(DEVICE_IS_OPENCL)
+      #define USE_NATIVE_OPENCL_IMPL  1
+    #endif
+  #endif
+
+  #if defined(USE_NATIVE_METAL_IMPL)
+
+    #define swi2(A,a,b)     (A).a##b
+    #define swi3(A,a,b,c)   (A).a##b##c
+
+  #else
+
+    #define swi2(A,a,b)     to_float2((A).a,(A).b)
+    #define swi3(A,a,b,c)   to_float3((A).a,(A).b,(A).c)
+
+  #endif
+
+// ----------------------------------------------------------------------------------------------------------
+// mat2 implementation
+// ----------------------------------------------------------------------------------------------------------
+
+#if defined(USE_NATIVE_METAL_IMPL)
+
+  typedef float2x2 mat2;
+
+  #define to_mat2(A,B,C,D)   mat2((A),(B),(C),(D))
+
+  #define mul_mat2_f2(A,B)   ((A)*(B))
+
+#else
+
+  typedef struct { float2 r0; float2 r1; } mat2;
+
+  __DEVICE__ inline mat2 to_mat2      ( float  a, float  b, float c, float d)  { mat2 t; t.r0.x = a; t.r0.y = b; t.r1.x = c; t.r1.y = d;         return t; }
+
+  __DEVICE__ inline float2 mul_mat2_f2( mat2 m, float2 v )
+  {
+    float2 t; t.x = v.x*m.r0.x + v.y*m.r1.x; t.y = v.x*m.r0.y + v.y*m.r1.y; return t;
+  }
+
+#endif // end of mat2 implementation
+
+// ----------------------------------------------------------------------------------------------------------
+// mat3 implementation
+// ----------------------------------------------------------------------------------------------------------
+
+#if defined(USE_NATIVE_METAL_IMPL)
+
+  typedef float3x3 mat3;
+
+  __DEVICE__ inline mat3 to_mat3( float a, float b, float c, float d, float e, float f, float g, float h, float i)
+  {
+    return mat3(a,b,c,d,e,f,g,h,i);
+  }
+
+  __DEVICE__ inline float3 mul_mat3_f3( mat3 B, float3 A) { return (B*A); }
+  __DEVICE__ inline mat3 mul_mat3_mat3( mat3 A, mat3 B) { return (A*B); }
+
+#else
+
+  typedef struct { float3 r0; float3 r1; float3 r2; } mat3;
+
+  __DEVICE__ inline mat3 to_mat3( float  a, float  b, float c,   float d, float e, float f,   float g, float h, float i)
+  {
+    mat3 t;
+    t.r0.x = a; t.r0.y = b; t.r0.z = c;
+    t.r1.x = d; t.r1.y = e; t.r1.z = f;
+    t.r2.x = g; t.r2.y = h; t.r2.z = i;
+    return t;
+  }
+
+__DEVICE__ inline float3 mul_mat3_f3( mat3 B, float3 A) {
+    float3 C;
+
+    C.x = A.x * B.r0.x + A.y * B.r1.x + A.z * B.r2.x;
+    C.y = A.x * B.r0.y + A.y * B.r1.y + A.z * B.r2.y;
+    C.z = A.x * B.r0.z + A.y * B.r1.z + A.z * B.r2.z;
+    return C;
+  }
+
+__DEVICE__ mat3 mul_mat3_mat3( mat3 B, mat3 A)
+{
+   float r[3][3];
+   float a[3][3] = {{A.r0.x, A.r0.y, A.r0.z},
+                    {A.r1.x, A.r1.y, A.r1.z},
+                    {A.r2.x, A.r2.y, A.r2.z}};
+   float b[3][3] = {{B.r0.x, B.r0.y, B.r0.z},
+                    {B.r1.x, B.r1.y, B.r1.z},
+                    {B.r2.x, B.r2.y, B.r2.z}};
+
+  for( int i = 0; i < 3; ++i)
+  {
+   for( int j = 0; j < 3; ++j)
+   {
+     r[i][j] = 0.0f;
+     for( int k = 0; k < 3; ++k)
+     {
+       r[i][j] = r[i][j] + a[i][k] * b[k][j];
+     }
+   }
+  }
+  mat3 R = to_mat3(r[0][0], r[0][1], r[0][2],
+                   r[1][0], r[1][1], r[1][2],
+                  r[2][0], r[2][1], r[2][2]);
+  return R;
+}
+#endif // end of mat3 implementation
+
+#if defined(USE_NATIVE_METAL_IMPL)
+
+ #define fract_f2(A) fract(A)
+ #define fract_f3(A) fract(A)
+
+ #define mod_f(a,b)  fmod((a),(b))
+ #define mod_f3(value,divisor) fmod(value,divisor)
+
+ #define abs_f2(a) _fabs(a)
+ #define abs_f3(a) _fabs(a)
+
+#else
+
+  #if defined(USE_NATIVE_OPENCL_IMPL)
+
+    #define reflect(I,N) (I-2.0f*dot(N,I)*N)
+
+    #define fract(a) ((a)-_floor(a))  // oder Pointer bauen: gentype fract(gentype x, gentype *itpr)
+
+ #define fract_f2(A) to_float2(fract((A).x),fract((A).y))
+ #define fract_f3(A) to_float3(fract((A).x),fract((A).y),fract((A).z))
+ #define mod_f(a,b) _fmod(a,b)
+ #define mod_f3(value,divisor) _fmod(value,divisor)
+ #define abs_f2(a) fabs(a)
+ #define abs_f3(a) fabs(a)
+
+ #else // Generic
+
+    #define fract(a) ((a)-_floor(a))
+
+ #define fract_f2(A) to_float2(fract((A).x),fract((A).y))
+ #define fract_f3(A) to_float3(fract((A).x),fract((A).y),fract((A).z))
+ #define mod_f(a,b) ((a)-(b)*_floor((a)/(b)))
+ #define mod_f3(value,divisor) to_float3(mod_f((value).x, (divisor)),mod_f((value).y, (divisor)),mod_f((value).z, (divisor)))
+ #define abs_f2(a) to_float2(_fabs((a).x), _fabs((a).y))
+ #define abs_f3(a) to_float3(_fabs((a).x), _fabs((a).y),_fabs((a).z))
+
+  #endif
+
+#endif
+
+
+]]
+-- /*
+
+
+
+-- // ------------------------------------------------------------------------
+-- DCTL kernel implementation
+-- // ------------------------------------------------------------------------
+
+-- */
+ShaderKernelCode =
+[[
+
+// ----------------------------------------------------------------------------------
+// - Common                                                                         -
+// ----------------------------------------------------------------------------------
+
+
+#define texture(ch,uv) _tex2DVecN(ch, (uv).x, (uv).y, 15)
+
+#define pi 3.1415926535897f
+
+#define ZERO 0 //(_fminf(iFrame, 0))
+// ----------------------------------------------------------------------------------
+// - Buffer A                                                                       -
+// ----------------------------------------------------------------------------------
+// Connect Buffer A 'Texture: Volume' to iChannel0
+
+
+__DEVICE__ float hash31(float3 p) {
+    p = fract(p * 0.1031f);
+    p += dot(p, swi3(p,y,z,x) + 33.33f);
+    return fract((p.x + p.y) * p.z);
+}
+
+__DEVICE__ float periodicNoise(float3 uvw, float period) {
+    float3 p = fract_f3(uvw) * period;
+    float3 i = _floor(p);
+    float3 f = fract_f3(p);
+    float3 u = f * f * (3.0f - 2.0f * f);
+
+    float3 i0 = mod_f3(i, period);
+    float3 i1 = mod_f3(i + 1.0f, period);
+
+    float n000 = hash31(to_float3(i0.x, i0.y, i0.z));
+    float n100 = hash31(to_float3(i1.x, i0.y, i0.z));
+    float n010 = hash31(to_float3(i0.x, i1.y, i0.z));
+    float n110 = hash31(to_float3(i1.x, i1.y, i0.z));
+    float n001 = hash31(to_float3(i0.x, i0.y, i1.z));
+    float n101 = hash31(to_float3(i1.x, i0.y, i1.z));
+    float n011 = hash31(to_float3(i0.x, i1.y, i1.z));
+    float n111 = hash31(to_float3(i1.x, i1.y, i1.z));
+
+    return _mix(
+           _mix(_mix(n000, n100, u.x), _mix(n010, n110, u.x), u.y),
+           _mix(_mix(n001, n101, u.x), _mix(n011, n111, u.x), u.y),
+           u.z
+    );
+}
+
+__DEVICE__ float4 mainVolume(in float3 fragCoord, float3 iResolution, float iTime) {
+    float3 uvw = fragCoord / swi3(iResolution,x,y,z);
+
+    float3 mistUVW = uvw + to_float3(-iTime * 0.06f, iTime * 0.025f, iTime * 0.015f);
+    float mist = periodicNoise(mistUVW, 3.0f) * 0.65
+               + periodicNoise(mistUVW * 2.0f + to_float3_s(0.37f), 6.0f) * 0.35f;
+
+    float3 windUVW = uvw * to_float3(1.0f, 2.0f, 1.0f) + to_float3(-iTime * 0.14f, -iTime * 0.01f, iTime * 0.03f);
+    float drift = periodicNoise(windUVW, 4.0f) * 0.60
+                + periodicNoise(windUVW * 2.0f + to_float3_s(0.19f), 8.0f) * 0.40f;
+
+    float3 fineUVW = uvw + to_float3(-iTime * 0.18f, iTime * 0.03f, -iTime * 0.04f);
+    float gust = periodicNoise(fineUVW, 8.0f);
+
+    float4 fragColor = to_float4(mist, drift, gust, 1.0f);
+    return fragColor;
+}
+
+
+#define MAX_STEPS  90
+#define MAX_DIST   42.0f
+#define SURF_DIST  0.002f
+
+
+__DEVICE__ float hash12(float2 p) {
+    float3 p3 = fract_f3((swi3(p,x,y,x)) * 0.1031f);
+    p3 += dot(p3, swi3(p3,y,z,x) + 33.33f);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+__DEVICE__ float hash13(float3 p3) {
+    p3 = fract_f3(p3 * 0.1031f);
+    p3 += dot(p3, swi3(p3,z,y,x) + 31.32f);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+__DEVICE__ float2 hash22(float2 p) {
+    float3 p3 = fract_f3((swi3(p,x,y,x)) * to_float3(0.1031f, 0.1030f, 0.0973f));
+    p3 += dot(p3, swi3(p3,y,z,x) + 33.33f);
+    return fract_f2((swi2(p3,x,x) + swi2(p3,y,z)) * swi2(p3,z,y));
+}
+
+__DEVICE__ float3 hash33(float3 p3) {
+    p3 = fract_f3(p3 * to_float3(0.1031f, 0.1030f, 0.0973f));
+    p3 += dot(p3, swi3(p3,y,x,z) + 33.33f);
+    return fract_f3((swi3(p3,x,x,y) + swi3(p3,y,x,x)) * swi3(p3,z,y,x));
+}
+
+__DEVICE__ float noise(float2 p) {
+    float2 i = _floor(p);
+    float2 f = fract_f2(p);
+    float2 u = f * f * (3.0f - 2.0f * f);
+    return _mix(
+           _mix(hash12(i), hash12(i + to_float2(1.0f, 0.0f)), u.x),
+           _mix(hash12(i + to_float2(0.0f, 1.0f)), hash12(i + to_float2(1.0f, 1.0f)), u.x),
+           u.y );
+}
+
+__DEVICE__ float fbm3(float2 p) {
+    float v = 0.500f * noise(p);
+    p = mul_mat2_f2(to_mat2(1.60f, 1.20f, -1.20f, 1.60f) , p + to_float2(31.7f, 17.3f));
+    v += 0.250f * noise(p);
+    p = mul_mat2_f2(to_mat2(1.60f, 1.20f, -1.20f, 1.60f) , p + to_float2(19.1f, 43.2f));
+    v += 0.125f * noise(p);
+    return v * 1.142857f;
+}
+
+__DEVICE__ float smin(float a, float b, float k) {
+    float h = clamp(0.5f + 0.5f * (b - a) / k, 0.0f, 1.0f);
+    return _mix(b, a, h) - k * h * (1.0f - h);
+}
+
+__DEVICE__ float getClearingX(float z) {
+    return _sinf(z * 0.085f) * 2.6f;
+}
+
+// Centre line of the ski track (screen-right is -x in this camera setup)
+__DEVICE__ float trackCenterX(float z) {
+    return getClearingX(z) - 0.30f + 0.45f * _sinf(z * 0.31f);
+}
+
+__DEVICE__ float getTerrain(float2 p) {
+    float drifts = _sinf(p.x * 0.22f + _cosf(p.y * 0.14f) * 1.2f) * 1.15f;
+    drifts += _cosf(p.y * 0.18f - p.x * 0.11f) * 0.65f;
+    drifts += (fbm3(p * 0.28f) - 0.5f) * 1.35f;
+    return drifts;
+}
+
+__DEVICE__ float2 getTrack(float2 p, float3 gGnome) {
+    float endFade = 1.0f - smoothstep(gGnome.z - 0.5f, gGnome.z + 0.3f, p.y);
+    if (endFade <= 0.0f) return to_float2_s(0.0f);
+
+    float dx = p.x - trackCenterX(p.y);
+    if (_fabs(dx) > 0.95f) return to_float2_s(0.0f);
+
+    float ad = _fabs(_fabs(dx) - 0.115f);
+    float groove = _expf(-ad * ad * 312.0f);
+    float berm   = _expf(-(ad - 0.085f) * (ad - 0.085f) * 500.0f);
+    float h = -0.055f * groove + 0.012f * berm;
+
+    const float CELL = 1.7f;
+    float cz = p.y / CELL;
+    float id = _floor(cz);
+    float lz = (fract(cz) - 0.5f) * CELL + (hash12(to_float2(id, 3.7f)) - 0.5f) * 0.2f;
+    float2 dL = to_float2(dx - 0.62f, lz + 0.35f);
+    float2 dR = to_float2(dx + 0.62f, lz - 0.35f);
+    float hole = _expf(-dot(dL, dL) * 400.0f) + _expf(-dot(dR, dR) * 400.0f);
+    h -= 0.07f * hole;
+
+    float mask = clamp(_fmaxf(groove * 0.9f, hole), 0.0f, 1.0f);
+    return to_float2(h, mask) * endFade;
+}
+
+__DEVICE__ float sdSnowSpruce(float3 p, float seed) {
+    float3 boxD = abs_f3(p - to_float3(0.0f, 2.5f, 0.0f)) - to_float3(2.15f, 3.0f, 2.15f);
+    float dBox = length(_fmaxf(boxD, to_float3_s(0.0f))) + _fminf(_fmaxf(boxD.x, _fmaxf(boxD.y, boxD.z)), 0.0f);
+    if (dBox > 0.15f) {
+        return dBox;
+    }
+
+    float r2 = dot(swi2(p,x,z), swi2(p,x,z));
+    float r = _sqrtf(r2);
+    float ang = _atan2f(p.z, p.x);
+
+    float trunkR = _mix(0.14f, 0.015f, clamp(p.y * 0.1923f, 0.0f, 1.0f));
+    float dTrunk = _fmaxf(r - trunkR, _fmaxf(-0.3f - p.y, p.y - 5.25f));
+
+    float droop = 0.34f * r2;
+    float yLocal = p.y + droop;
+    float hNorm = clamp(yLocal * 0.196f, 0.0f, 1.0f);
+
+    float tierCoord = yLocal * 1.95f + seed * 4.0f;
+    float tierId = _floor(tierCoord);
+    float tierSaw = fract(tierCoord);
+
+    float boughLobes = 0.72f + 0.28f * _cosf(ang * 7.0f + tierId * 2.35f + seed * 6.28318f);
+    float needleClumps = 0.88f + 0.12f * _cosf(ang * 19.0f - tierId * 4.1f);
+
+    float coneEnvelope = 1.68f * _powf(_fmaxf(1.0f - hNorm, 0.0f), 0.82f);
+    float tierFlare = 0.56f + 0.50f * (1.0f - tierSaw);
+    float branchR = coneEnvelope * boughLobes * needleClumps * tierFlare;
+
+    float2 sp = swi2(p,x,z) * 2.6f + to_float2(tierId * 3.7f, seed * 13.0f);
+    float snowPillows = 0.5f + 0.25f * (_sinf(sp.x) * _cosf(sp.y) + _sinf(sp.x * 1.9f - sp.y * 1.7f));
+    branchR += snowPillows * 0.25f * smoothstep(0.35f, 0.85f, tierSaw);
+
+    float dCrown = _fmaxf(r - branchR, _fmaxf(0.22f - yLocal, yLocal - 5.15f));
+    return _fminf(dTrunk, dCrown) * 0.64f;
+}
+
+// skiing tomte.
+__DEVICE__ float sdGnome(float3 p, out float *mat, float3 gGnome, float GNOME_SCALE, float iTime) {
+    *mat = 3.0f;
+    float dB = length(p - gGnome - to_float3(0.0f, 0.7f, 0.0f)) - 1.4f;
+    if (dB > 0.5f) return dB;
+
+    float3 q = (p - gGnome) / GNOME_SCALE;
+    float qy = clamp(q.y, 0.0f, 1.7f);
+    q.x -= _sinf(iTime * 2.1f) * 0.04f * qy;
+    q.z -= 0.10f * qy;
+    float3 e = (q - to_float3(0.0f, 0.52f, 0.0f)) / to_float3(0.27f, 0.46f, 0.25f);
+    float dBody = (length(e) - 1.0f) * 0.25f;
+    float dHead = length(q - to_float3(0.0f, 1.0f, 0.03f)) - 0.13f;
+    float dMan = smin(dBody, dHead, 0.08f);
+
+    float3 sd = abs_f3(to_float3(_fabs(q.x) - 0.12f, q.y - 0.025f, q.z)) - to_float3(0.03f, 0.018f, 0.85f);
+    float dSki = length(_fmaxf(sd, to_float3_s(0.0f))) + _fminf(_fmaxf(sd.x, _fmaxf(sd.y, sd.z)), 0.0f);
+
+    float ty = clamp((q.y - 1.05f) / 0.55f, 0.0f, 1.0f);
+    float2 hxz = swi2(q,x,z) - to_float2(0.12f, -0.12f) * ty * ty;
+    float hr = 0.185f * (1.0f - ty) + 0.004f;
+    float dHat = _fmaxf(length(hxz) - hr, _fmaxf(1.05f - q.y, q.y - 1.60f)) * 0.8f;
+
+    float d = _fminf(dMan, dSki);
+    if (dHat < d) {
+        d = dHat;
+        *mat = 4.0f;
+    }
+    return d * GNOME_SCALE * 0.8f;
+}
+
+__DEVICE__ float2 map(float3 p, float3 gGnome, float GNOME_SCALE, float iTime) {
+  
+    float dTerr = p.y - getTerrain(swi2(p,x,z));
+
+    if (p.y > 10.5f) {
+        return to_float2(dTerr, 1.0f);
+    }
+
+    if (dTerr < 0.5f) {
+        dTerr -= getTrack(swi2(p,x,z), gGnome).x;
+    }
+
+    const float SPACING = 6.8f;
+    const float INV_SPACING = 1.0f / SPACING;
+    float2 baseId = _floor(swi2(p,x,z) * INV_SPACING - 0.5f);
+    float dTrees = 100.0f;
+
+    for (int y = 0; y <= 1; y++) {
+        for (int x = 0; x <= 1; x++) {
+            float2 cid = baseId + to_float2((float)(x), (float)(y));
+            float h = hash12(cid);
+
+            if (h > 0.24f) {
+                float2 jitter = (hash22(cid * 17.3f) - 0.5f) * 2.2f;
+                float2 worldPos = (cid + 0.5f) * SPACING + jitter;
+
+                if (_fabs(worldPos.x - getClearingX(worldPos.y)) < 2.45f) continue;
+
+                float baseH = getTerrain(worldPos);
+                float scale = 0.80f + hash12(cid + 9.1f) * 0.55f;
+                float3 q = (p - to_float3(worldPos.x, baseH - 0.15f, worldPos.y)) / scale;
+
+                float dTree = sdSnowSpruce(q, h) * scale;
+                dTrees = _fminf(dTrees, dTree);
+            }
+        }
+    }
+
+    float dCombined = smin(dTerr, dTrees, 0.42f);
+    float matID = (dTrees < dTerr + 0.18f) ? 2.0f : 1.0f;
+
+    float gm;
+    float dG = sdGnome(p, &gm, gGnome, GNOME_SCALE, iTime);
+    if (dG < dCombined) {
+        return to_float2(dG, gm);
+    }
+    return to_float2(dCombined, matID);
+}
+
+__DEVICE__ float3 getNormal(float3 p, float t, float3 gGnome, float GNOME_SCALE, float iTime) {
+    float eps = 0.0018f + 0.00035f * t;
+    float3 n = to_float3_s(0.0f);
+    for (int i = ZERO; i < 4; i++) {
+        float3 e = 0.57735f * (2.0f * to_float3((((i + 3) >> 1) & 1), ((i >> 1) & 1), (i & 1)) - 1.0f);
+        n += e * map(p + e * eps, gGnome, GNOME_SCALE, iTime).x;
+    }
+    return normalize(n);
+}
+
+__DEVICE__ float getShadow(float3 ro, float3 rd, float3 gGnome, float GNOME_SCALE, float iTime) {
+    float res = 1.0f;
+    float t = 0.10f;
+    for (int i = ZERO; i < 24; i++) {
+        float h = map(ro + rd * t, gGnome, GNOME_SCALE, iTime).x;
+        res = _fminf(res, 6.0f * h / t);
+        t += clamp(h, 0.08f, 0.65f);
+        if (res < 0.005f || t > 16.0f) break;
+    }
+    return clamp(res, 0.0f, 1.0f);
+}
+
+__DEVICE__ float2 volumeSpindrift(float3 ro, float3 rd, float maxT, float moonDot, float jitter, float2 iResolution, float iTime) {
+    float tStart = 0.5f;
+    float tEnd = _fminf(maxT, 24.0f);
+    if (tEnd <= tStart) return to_float2(0.0f, 1.0f);
+
+    const int VOL_STEPS = 24;
+    float dt = (tEnd - tStart) / (float)(VOL_STEPS);
+
+    float accumLight = 0.0f;
+    float transmittance = 1.0f;
+
+    float mistScatter = 0.18f + _powf(moonDot, 4.0f) * 0.42f + _powf(moonDot, 12.0f) * 0.25f;
+    float driftScatter = 0.34f + _powf(moonDot, 4.0f) * 0.55f;
+
+    for (int i = ZERO; i < VOL_STEPS; i++) {
+        float t = tStart + ((float)(i) + jitter) * dt;
+        float3 pos = ro + rd * t;
+
+        //float3 vol = swi3(texture(iChannel0, pos * to_float3(0.085f, 0.125f, 0.085f)),x,y,z);
+        //void mainVolume(out float4 *fragColor, in float3 fragCoord, float3 iResolution, float iTime)
+        float3 vol = swi3(mainVolume(pos * to_float3(0.085f, 0.125f, 0.085f), to_float3_aw(iResolution, 1.0f), iTime),x,y,z);
+
+        //float3 det = swi3(texture(iChannel0, pos * to_float3(0.23f, 0.31f, 0.23f) + to_float3(0.37f, 0.11f, 0.59f)),x,y,z);
+        float3 det = swi3(mainVolume(pos * to_float3(0.23f, 0.31f, 0.23f) + to_float3(0.37f, 0.11f, 0.59f), to_float3_aw(iResolution, 1.0f), iTime),x,y,z);
+
+        float nearFade = smoothstep(0.5f, 2.0f, t);
+
+        float airBase = vol.x * 0.65f + vol.z * 0.35f;
+        float airWisps = smoothstep(0.50f, 0.86f, airBase)
+                       * (0.40f + 1.10f * smoothstep(0.30f, 0.70f, det.x));
+        float density = airWisps * nearFade * 0.030f;
+
+        float driftHeight = 0.0f;
+        if (pos.y < 3.8f) {
+            float hAboveSnow = pos.y - getTerrain(swi2(pos,x,z));
+            if (hAboveSnow < 1.25f) {
+                float hMask = _expf(-_fmaxf(hAboveSnow, 0.0f) * 2.3f) * smoothstep(-0.18f, 0.04f, hAboveSnow);
+                float driftBase = vol.y * 0.65f + vol.z * 0.35f;
+                float driftWisps = smoothstep(0.46f, 0.82f, driftBase)
+                                 * (0.45f + 0.95f * smoothstep(0.30f, 0.70f, det.y));
+                driftHeight = clamp(driftWisps, 0.0f, 1.0f) * hMask * nearFade;
+                density += driftHeight * 0.58f;
+            }
+        }
+
+        if (density > 0.0005f) {
+            float stepTrans = _expf(-density * dt);
+            float localLuma = _mix(mistScatter, driftScatter, clamp(driftHeight * 1.4f, 0.0f, 1.0f));
+            accumLight += transmittance * localLuma * (1.0f - stepTrans);
+            transmittance *= stepTrans;
+            if (transmittance < 0.08f) break;
+        }
+    }
+
+    return to_float2(accumLight, transmittance);
+}
+
+__DEVICE__ float occludedFlakes(float3 ro, float3 rd, float maxT, float moonDot, float2 iResolution, float iTime) {
+    float snow = 0.0f;
+    float lightBoost = 0.70f + _powf(moonDot, 4.0f) * 0.55f;
+    float pxAngle = 1.0f / (1.35f * iResolution.y);
+
+    for (int layer = 0; layer < 16; layer++) {
+        float fl = (float)(layer);
+        float lf = fl / 15.0f;
+        float depth = 1.1f + fl * 1.15f + fl * fl * 0.035f;
+        if (depth >= maxT) break;
+
+        float3 p = ro + rd * depth;
+        p.y += iTime * (0.80f + mod_f(fl, 3.0f) * 0.18f);
+        p.x += iTime * (0.55f + fl * 0.03f) + _sinf(iTime * 0.75f + fl * 1.7f + p.y * 0.45f) * 0.32f;
+        p.z += _cosf(iTime * 0.55f + fl * 1.3f) * 0.22f;
+
+        float scale = _mix(2.4f, 4.2f, lf);
+        float3 ps = p * scale + to_float3(fl * 7.13f, fl * 3.71f, fl * 5.29f);
+        float3 grid = _floor(ps);
+        float3 f = fract(ps) - 0.5f;
+
+        float3 rnd = hash33(grid + fl * 29.0f);
+        float present = step(0.32f, hash13(grid + fl * 13.0f + 7.0f));
+        float h1 = hash13(grid * 1.37f + fl + 3.1f);
+        float h2 = hash13(grid * 0.71f + fl * 2.0f + 11.7f);
+
+        float rw = _mix(0.032f, 0.016f, lf) * (0.5f + 1.0f * h1);
+        float pxW = depth * pxAngle;
+        float rwClamped = _fmaxf(rw, 1.1f * pxW);
+        float energy = (rw * rw) / (rwClamped * rwClamped);
+        float radius = rwClamped * scale;
+
+        float3 df = f - (rnd - 0.5f) * 0.6f;
+        df.y *= 0.60f;
+        float flake = _expf(-dot(df, df) / (radius * radius) * 2.2f);
+
+        float bright = 0.22f + 0.78f * h2 * h2;
+        float fade = smoothstep(1.0f, 2.4f, depth) * _expf(-depth * 0.06f);
+        snow += flake * bright * energy * present * fade * lightBoost;
+    }
+
+    return snow;
+}
+
+__KERNEL__ void MidvinternattXmasshaderjamFuse__Buffer_A(__CONSTANTREF__ Params*  params,  __TEXTURE2D__ iChannel0, __TEXTURE2D_WRITE__ destinationTexture)
+{
+   DEFINE_KERNEL_ITERATORS_XY(fusion_x, fusion_y);
+
+   if (fusion_x >= params->width || fusion_y >= params->height)
+     return;
+
+  float2 iResolution = to_float2(params->iResolution[0], params->iResolution[1]);
+  float  iTime       = params->iTime;
+  float4 iMouse      = to_float4(params->iMouse[0],params->iMouse[1],params->iMouse[2],params->iMouse[3]);
+  int    iFrame      = params->iFrame;
+  float4 fragColor   = to_float4_s(0.0f);
+  float2 fragCoord   = to_float2(fusion_x,fusion_y);
+
+
+  float4 ShadowTint = to_float4(params->ShadowTint[0], params->ShadowTint[1], params->ShadowTint[2], params->ShadowTint[3]);
+  float4 HighlightTint = to_float4(params->HighlightTint[0], params->HighlightTint[1], params->HighlightTint[2], params->HighlightTint[3]);
+  float4 RedTint = to_float4(params->RedTint[0], params->RedTint[1], params->RedTint[2], params->RedTint[3]);
+  float2 ViewDXY = to_float2(params->ViewDXY[0], params->ViewDXY[1]);
+  float  ViewDZ = params->ViewDZ;
+  float2 ViewXY = to_float2(params->ViewXY[0], params->ViewXY[1]);
+  float  ViewZ = params->ViewZ;
+  float  GNOME_DIST = params->GNOME_DIST;
+  float  GNOME_SCALE = params->GNOME_SCALE;
+  float  FOCAL_DIST = params->FOCAL_DIST;
+  float  DOF_APERTURE = params->DOF_APERTURE;
+  float  RADIAL_DOF_APERTURE = params->RADIAL_DOF_APERTURE;
+
+  // --------
+
+    fragCoord+=0.5f;
+
+    float2 uv = fragCoord / iResolution;
+    float aspect = iResolution.x / iResolution.y;
+    float2 p = (uv - 0.5f) * to_float2(aspect, 1.0f);
+    float jitter = hash13(to_float3_aw(fragCoord, (float)(iFrame % 64)));
+
+    float zPos = iTime * 0.55f;
+
+    float gz = zPos + GNOME_DIST + 2.0f * _sinf(iTime * 0.17f);
+    float gx = trackCenterX(gz);
+    float3 gGnome = to_float3(gx, getTerrain(to_float2(gx, gz)), gz);
+
+    float3 ro = to_float3(getClearingX(zPos), 0.0f, zPos) + to_float3_aw(ViewXY, ViewZ);
+    ro.y = getTerrain(swi2(ro,x,z)) + 1.18f + ViewXY.y;
+
+    float zLook = zPos + 5.5f;
+    float3 ta = to_float3(getClearingX(zLook) - 0.35f, ro.y + 0.22f, zLook);
+    ta.x += _sinf(iTime * 0.28f) * 0.25f;
+
+    float3 ww = normalize(ta - ro);
+    float3 uu = normalize(cross(ww, to_float3(0.0f, 1.0f, 0.0f)));
+    float3 vv = cross(uu, ww);
+    float3 rd = normalize(p.x * uu + p.y * vv + 1.35f * ww + to_float3_aw(ViewDXY, ViewDZ));
+
+
+    //############### 3D Mouse-Rotation des Objektes ##############
+    float crz = (iMouse.x - iResolution.x / 2.0f) / iResolution.x * pi;
+    float crx = (iMouse.y - iResolution.y / 2.0f) / iResolution.y * pi;
+
+    mat3 m = mul_mat3_mat3(to_mat3(_cosf(crz), 0.0f, _sinf(crz), 0.0f, 1.0f, 0.0f, -_sinf(crz), 0.0f, _cosf(crz)) ,
+                           to_mat3(1.0f, 0.0f, 0.0f, 0.0f, _cosf(crx), _sinf(crx), 0.0f, -_sinf(crx), _cosf(crx)));
+
+    if(iMouse.z > 0.0f)
+    {
+        ro = mul_mat3_f3(m , ro);
+        rd = mul_mat3_f3(m , rd);
+    }
+    //#############################################################
+
+    float t = 0.0f;
+    float matID = 0.0f;
+    for (int i = ZERO; i < MAX_STEPS; i++) {
+        float2 res = map(ro + rd * t, gGnome, GNOME_SCALE, iTime);
+        if (res.x < SURF_DIST * (1.0f + t * 0.07f)) {
+            matID = res.y;
+            break;
+        }
+        t += res.x;
+        if (t > MAX_DIST) break;
+    }
+
+    float3 moonDir = normalize(to_float3(-0.34f, 0.30f, 0.89f));
+    float moonDot = _fmaxf(dot(rd, moonDir), 0.0f);
+
+    float skyGrad = smoothstep(-0.05f, 0.55f, rd.y);
+    float lumaVal = _mix(0.16f, 0.015f, skyGrad);
+    lumaVal += _powf(moonDot, 5.0f) * 0.42f;
+    lumaVal += _powf(moonDot, 24.0f) * 0.55f;
+
+    float3 starCell = _floor(rd * 280.0f);
+    float starHash = hash13(starCell);
+    if (starHash > 0.9965f && rd.y > 0.14f) {
+        lumaVal += smoothstep(0.9965f, 1.0f, starHash) * smoothstep(0.14f, 0.35f, rd.y) * 0.55f;
+    }
+
+    float redMask = 0.0f;
+
+    if (t < MAX_DIST) {
+        float3 pos = ro + rd * t;
+        float3 n = getNormal(pos,t, gGnome, GNOME_SCALE, iTime);
+
+        if (matID < 1.5f) {
+            float ripple = _cosf(pos.x * 3.5f + _sinf(pos.z * 1.4f) * 2.0f) * 0.045f;
+            n = normalize(n + to_float3(ripple, 0.0f, ripple * 0.4f));
+        }
+
+        float diff = _fmaxf(dot(n, moonDir), 0.0f);
+        float sh = getShadow(pos + n * 0.04f, moonDir, gGnome, GNOME_SCALE, iTime);
+        float wrapDiff = _fmaxf(dot(n, moonDir) * 0.65f + 0.35f, 0.0f);
+
+        float skyDome = 0.055f + 0.055f * n.y;
+        float rim = _powf(1.0f - clamp(dot(n, -rd), 0.0f, 1.0f), 3.0f) * (0.25f + 0.75f * diff);
+
+        float isHat = 0.0f;
+
+        if (matID < 1.5f) {
+            float glint = _powf(hash12(_floor(swi2(pos,x,z) * 55.0f)), 24.0f) * diff * sh * 2.2f;
+            float snowShade = skyDome + (diff * sh * 0.85f + wrapDiff * 0.14f) + rim * 0.18f + glint;
+            float trackAO = getTrack(swi2(pos,x,z), gGnome).y;
+            snowShade *= 1.0f - 0.38f * trackAO;
+            lumaVal = snowShade * 0.92f;
+        } else if (matID < 2.5f) {
+            float clumpNoise = fbm3(swi2(pos,x,z) * 3.5f + pos.y * 2.0f);
+            float snowOnBough = smoothstep(0.05f, 0.48f, n.y + (clumpNoise - 0.45f) * 0.55f);
+
+            float albedo = _mix(0.025f, 0.94f, snowOnBough);
+            float backlitSnow = rim * snowOnBough * 0.42f;
+            float shade = skyDome * (0.35f + 0.65f * snowOnBough) + diff * (0.25f + 0.75f * sh) * 0.95f;
+
+            lumaVal = albedo * shade + backlitSnow;
+        } else {
+            isHat = step(3.5f, matID);
+            float albedo = _mix(0.10f, 0.20f, isHat); // Hut
+            float shade = skyDome * 1.3f + diff * (0.2f + 0.8f * sh) * 0.9f + 0.05f;
+            lumaVal = albedo * shade + rim * (0.22f + 0.16f * isHat);
+        }
+
+        float distFog = 1.0f - _expf(-t * 0.042f);
+        float heightMist = _expf(-_fmaxf(pos.y - getTerrain(swi2(pos,x,z)), 0.0f) * 0.55f) * (1.0f - _expf(-t * 0.06f)) * 0.38f;
+        float fogTotal = clamp(distFog + heightMist, 0.0f, 0.95f);
+        if (matID > 2.5f) fogTotal *= 0.55f;
+
+        float mistGlow = 0.11f + _powf(moonDot, 4.0f) * 0.44f + _powf(moonDot, 16.0f) * 0.35f;
+        lumaVal = _mix(lumaVal, mistGlow, fogTotal);
+
+        redMask = isHat * (1.0f - fogTotal);
+    }
+
+    float2 volDrift = volumeSpindrift(ro, rd, t, moonDot, jitter, iResolution, iTime);
+    lumaVal = lumaVal * volDrift.y + volDrift.x;
+    redMask *= volDrift.y;
+
+    float flakes = occludedFlakes(ro, rd, t, moonDot, iResolution, iTime);
+    lumaVal += flakes * 0.85f;
+    redMask *= 1.0f - clamp(flakes * 0.85f, 0.0f, 1.0f);
+
+    fragColor = to_float4(lumaVal, redMask, 0.0f, _fminf(t, MAX_DIST));
+
+  _tex2DVec4Write(destinationTexture, fusion_x, fusion_y, fragColor);
+}
+// ----------------------------------------------------------------------------------
+// - Image                                                                          -
+// ----------------------------------------------------------------------------------
+// Connect Image 'Previsualization: Buffer A' to iChannel0
+
+
+// ============================================================================
+//  Midvinternatt
+//  tag: xmasshaderjam
+//
+//  author:   dathor
+//            - Idea & assistance by Mr.Laine / Nullpunkt 42
+//
+//  concept  / idea / backround:
+//    A tribute to the classic 1941 Swedish short film "Tomten" (based on
+//    Viktor Rydberg's poem), pairing aged, scratched monochrome film stock
+//    with the selective-color "Girl in Red" motif from Schindler's List—
+//    leaving only the tomte's red cap saturated in the midwinter mist.
+//
+// Tomten - https://www.imdb.com/title/tt0397690/
+//
+//          https://www.youtube.com/watch?v=3BVzYcuVg-c
+//
+// ============================================================================
+
+//const float FOCAL_DIST          = 7.2f;
+//const float DOF_APERTURE        = 0.0075f;
+//const float RADIAL_DOF_APERTURE = 0.0165f;
+
+__DEVICE__ float hash11(float p) {
+    p = fract(p * 0.1031f);
+    p *= p + 33.33f;
+    p *= p + p;
+    return fract(p);
+}
+
+__DEVICE__ float noise1D(float x) {
+    float i = _floor(x);
+    float f = fract(x);
+    float u = f * f * (3.0f - 2.0f * f);
+    return _mix(hash11(i), hash11(i + 1.0f), u);
+}
+
+// returns (luma, depth, redMask)
+__DEVICE__ float3 sampleFXAA(float2 uv, float2 texel, __TEXTURE2D__ iChannel0) {
+    float4 center = _tex2DVecN(iChannel0,uv.x,uv.y,15);
+    float lM  = center.x;
+    float lNW = texture(iChannel0, uv + to_float2(-1.0f, -1.0f) * texel).x;
+    float lNE = texture(iChannel0, uv + to_float2( 1.0f, -1.0f) * texel).x;
+    float lSW = texture(iChannel0, uv + to_float2(-1.0f,  1.0f) * texel).x;
+    float lSE = texture(iChannel0, uv + to_float2( 1.0f,  1.0f) * texel).x;
+
+    float lMin = _fminf(lM, _fminf(min(lNW, lNE), _fminf(lSW, lSE)));
+    float lMax = _fmaxf(lM, _fmaxf(max(lNW, lNE), _fmaxf(lSW, lSE)));
+    float range = lMax - lMin;
+
+    if (range < _fmaxf(0.03f, lMax * 0.12f)) return to_float3(lM, center.w, center.y);
+
+    float2 dir;
+    dir.x = -((lNW + lNE) - (lSW + lSE));
+    dir.y =  ((lNW + lSW) - (lNE + lSE));
+
+    float dirReduce = _fmaxf((lNW + lNE + lSW + lSE) * 0.03125f, 1.0f / 128.0f);
+    float rcpDirMin = 1.0f / (_fminf(_fabs(dir.x), _fabs(dir.y)) + dirReduce);
+    dir = clamp(dir * rcpDirMin, to_float2_s(-4.0f), to_float2_s(4.0f)) * texel;
+
+    float lA = 0.5f * (
+        texture(iChannel0, uv + dir * (1.0f / 3.0f - 0.5f)).x +
+        texture(iChannel0, uv + dir * (2.0f / 3.0f - 0.5f)).x
+    );
+    float lB = lA * 0.5f + 0.25f * (
+        texture(iChannel0, uv + dir * -0.5f).x +
+        texture(iChannel0, uv + dir *  0.5f).x
+    );
+
+    float finalL = (lB < lMin || lB > lMax) ? lA : lB;
+    return to_float3(finalL, center.w, center.y);
+}
+
+__DEVICE__ float applyOpticalLens(float2 uv, float3 aaData, float aspect, out float *redMask, float FOCAL_DIST, float DOF_APERTURE, float RADIAL_DOF_APERTURE, __TEXTURE2D__ iChannel0) {
+    float centerLuma = aaData.x;
+    float centerDepth = aaData.y;
+
+    float2 radialVec = (uv - 0.5f) * to_float2(aspect * 0.78f, 1.0f);
+    float r2 = dot(radialVec, radialVec);
+    float radialLen = _sqrtf(r2);
+
+    float depthCoC = clamp(_fabs(centerDepth - FOCAL_DIST) / FOCAL_DIST, 0.0f, 1.0f) * DOF_APERTURE;
+    float radialCoC = smoothstep(0.025f, 0.56f, r2) * RADIAL_DOF_APERTURE;
+    float coc = depthCoC + radialCoC;
+
+    float2 radDir = (radialLen > 1e-4) ? (radialVec / radialLen) : to_float2(1.0f, 0.0f);
+    float2 tanDir = to_float2(-radDir.y, radDir.x);
+    float radialSquash = 1.0f - 0.36f * smoothstep(0.04f, 0.55f, r2);
+
+    float acc = centerLuma;
+    float accM = aaData.z;
+    float wSum = 1.0f;
+
+    float innerGlow = 0.0f;
+    float outerHalation = 0.0f;
+    float haloMask = 0.0f;
+
+    const int SAMPLES = 28;
+    const float GOLDEN_ANGLE = 2.39996323f;
+
+    for (int i = 1 + ZERO; i <= SAMPLES; i++) {
+        float fi = (float)(i);
+        float fracIdx = fi / (float)(SAMPLES);
+        float theta = fi * GOLDEN_ANGLE;
+        float2 isoDir = to_float2(_cosf(theta), _sinf(theta));
+
+        if (coc > 0.0004f) {
+            float2 shapedIso = radDir * (dot(isoDir, radDir) * radialSquash)
+                           + tanDir * dot(isoDir, tanDir);
+            float2 dofOff = to_float2(shapedIso.x / aspect, shapedIso.y) * (_sqrtf(fracIdx) * coc);
+            float2 tapUV = uv + dofOff;
+
+            float4 tap = _tex2DVecN(iChannel0,tapUV.x,tapUV.y,15);
+            float2 tapRadVec = (tapUV - 0.5f) * to_float2(aspect * 0.78f, 1.0f);
+            float tapRadialCoC = smoothstep(0.025f, 0.56f, dot(tapRadVec, tapRadVec)) * RADIAL_DOF_APERTURE;
+            float tapDepthCoC = clamp(_fabs(tap.w - FOCAL_DIST) / FOCAL_DIST, 0.0f, 1.0f) * DOF_APERTURE;
+            float tapCoC = tapDepthCoC + tapRadialCoC;
+
+            float w = smoothstep(0.0f, coc, tapCoC + 0.0012f);
+            acc += tap.x * w;
+            accM += tap.y * w;
+            wSum += w;
+        }
+
+        float2 haloDir = to_float2(isoDir.x / aspect, isoDir.y);
+        float4 inner = texture(iChannel0, uv + haloDir * (0.004f + fracIdx * 0.012f));
+        float sOuter = texture(iChannel0, uv + haloDir * (0.015f + fracIdx * 0.042f)).x;
+
+        innerGlow += _fmaxf(inner.x - 0.55f, 0.0f);
+        outerHalation += _fmaxf(sOuter - 0.45f, 0.0f);
+        haloMask += inner.y;
+    }
+
+    float lumaVal = acc / wSum;
+    lumaVal += (innerGlow / (float)(SAMPLES)) * 0.34f;
+    lumaVal += (outerHalation / (float)(SAMPLES)) * 0.24f;
+
+    *redMask = clamp(accM / wSum + (haloMask / (float)(SAMPLES)) * 0.12f, 0.0f, 1.0f);
+    return lumaVal;
+}
+
+__DEVICE__ float applyFilmScratches(float2 uv, float time) {
+    float scratchMask = 1.0f;
+
+    for (int s = 0; s < 2; s++) {
+        float fs = (float)(s);
+        float slot = _floor(time * (1.8f + fs * 0.7f) + fs * 13.0f);
+        float life = fract(time * (1.8f + fs * 0.7f) + fs * 13.0f);
+        float activeProb = hash11(slot * 17.3f + fs * 41.0f);
+
+        if (activeProb > 0.62f) {
+            float baseX = hash11(slot * 31.7f + fs * 11.0f);
+            float wander = (noise1D(uv.y * 5.0f + slot * 7.0f) - 0.5f) * 0.012
+                         + _sinf(uv.y * 9.0f + time * 3.0f + fs) * 0.003f;
+            float dx = _fabs(uv.x - (baseX + wander));
+
+            float width = _mix(0.0005f, 0.0014f, hash11(slot * 53.1f));
+            float fade = _sinf(life * 3.14159265f);
+            float line = smoothstep(width, width * 0.15f, dx) * fade;
+
+            if (hash11(slot * 19.9f) > 0.35f) {
+                scratchMask *= (1.0f - line * 0.48f);
+            } else {
+                scratchMask += line * 0.18f;
+            }
+        }
+    }
+
+    return scratchMask;
+}
+
+__KERNEL__ void MidvinternattXmasshaderjamFuse(__CONSTANTREF__ Params*  params,  __TEXTURE2D__ iChannel0, __TEXTURE2D_WRITE__ destinationTexture)
+{
+   DEFINE_KERNEL_ITERATORS_XY(fusion_x, fusion_y);
+
+   if (fusion_x >= params->width || fusion_y >= params->height)
+     return;
+
+  float2 iResolution = to_float2(params->iResolution[0], params->iResolution[1]);
+  float  iTime       = params->iTime;
+  float4 iMouse      = to_float4(params->iMouse[0],params->iMouse[1],params->iMouse[2],params->iMouse[3]);
+  int    iFrame      = params->iFrame;
+  float4 fragColor   = to_float4_s(0.0f);
+  float2 fragCoord   = to_float2(fusion_x,fusion_y);
+
+
+  float4 ShadowTint = to_float4(params->ShadowTint[0], params->ShadowTint[1], params->ShadowTint[2], params->ShadowTint[3]);
+  float4 HighlightTint = to_float4(params->HighlightTint[0], params->HighlightTint[1], params->HighlightTint[2], params->HighlightTint[3]);
+  float4 RedTint = to_float4(params->RedTint[0], params->RedTint[1], params->RedTint[2], params->RedTint[3]);
+  float2 ViewDXY = to_float2(params->ViewDXY[0], params->ViewDXY[1]);
+  float  ViewDZ = params->ViewDZ;
+  float2 ViewXY = to_float2(params->ViewXY[0], params->ViewXY[1]);
+  float  ViewZ = params->ViewZ;
+  float  GNOME_DIST = params->GNOME_DIST;
+  float  GNOME_SCALE = params->GNOME_SCALE;
+  float  FOCAL_DIST = params->FOCAL_DIST;
+  float  DOF_APERTURE = params->DOF_APERTURE;
+  float  RADIAL_DOF_APERTURE = params->RADIAL_DOF_APERTURE;
+
+  // --------
+
+    fragCoord+=0.5f;
+
+    float2 uv = fragCoord / iResolution;
+    float2 texel = 1.0f / iResolution;
+    float aspect = iResolution.x / iResolution.y;
+
+    float2 gateWeave = to_float2(
+                                    noise1D(iTime * 11.0f) - 0.5f,
+                                    noise1D(iTime * 13.7f + 19.0f) - 0.5
+                                ) * 0.0016f;
+    float breathe = 1.0f - 0.0015f * _sinf(iTime * 2.3f);
+    float2 filmUV = (uv - 0.5f) * breathe + 0.5f + gateWeave;
+
+    float3 aaData = sampleFXAA(filmUV, texel, iChannel0);
+    float redMask = 0.0f;
+    float lumaVal = applyOpticalLens(filmUV, aaData, aspect, &redMask, FOCAL_DIST, DOF_APERTURE, RADIAL_DOF_APERTURE, iChannel0);
+
+    lumaVal = _fmaxf(lumaVal, 0.0f);
+    float shoulder = lumaVal / (1.0f + lumaVal * 0.28f);
+    float toe = smoothstep(0.0f, 0.14f, shoulder);
+    lumaVal = _mix(shoulder * 0.45f, shoulder, toe);
+    lumaVal = _powf(clamp(lumaVal * 1.12f, 0.0f, 1.0f), 1.08f);
+
+    float flicker = 0.955
+                  + 0.030f * (noise1D(iTime * 16.0f) - 0.5f)
+                  + 0.015f * _sinf(iTime * 48.0f);
+    lumaVal *= flicker;
+
+    float3 shadowTint    = swi3(ShadowTint,x,y,z);//to_float3(0.94f, 0.96f, 1.02f);
+    float3 highlightTint = swi3(HighlightTint,x,y,z);//to_float3(1.03f, 1.00f, 0.94f);
+    float3 col = to_float3_s(lumaVal) * _mix(shadowTint, highlightTint, smoothstep(0.15f, 0.85f, lumaVal));
+
+    float3 redTint = swi3(RedTint,x,y,z);//to_float3(0.66f, 0.10f, 0.08f);
+    float3 redCol  = redTint * (lumaVal * 2.1f + 0.05f);
+
+    redCol = _mix(to_float3_s(lumaVal), redCol, 0.72f);
+
+    float redAmt = smoothstep(0.10f, 0.75f, redMask) * 0.80f;
+    col = _mix(col, redCol, redAmt);
+
+    float frameTick = _floor(iTime * 24.0f);
+    float fineGrain = hash13(to_float3_aw(fragCoord * 0.85f, frameTick)) - 0.5f;
+    float clumpGrain = hash13(to_float3_aw(_floor(fragCoord * 0.45f), frameTick + 17.0f)) - 0.5f;
+    float grainSignal = fineGrain * 0.65f + clumpGrain * 0.35f;
+    float grainEnvelope = 0.028f + 0.075f * (lumaVal * (1.0f - lumaVal) * 4.0f);
+    col += grainSignal * grainEnvelope;
+
+    col *= applyFilmScratches(filmUV, iTime);
+
+    float dustTime = _floor(iTime * 12.0f);
+    float dust = hash13(to_float3_aw(_floor(filmUV * to_float2(360.0f, 202.0f)), dustTime));
+    if (dust > 0.99982f) {
+        col *= 0.18f;
+    }
+
+    float2 centered = (filmUV - 0.5f) * to_float2(aspect * 0.72f, 1.0f);
+    float r2 = dot(centered, centered);
+    float vig = 1.0f / _powf(1.0f + r2 * 0.85f, 2.0f);
+
+    float2 gateDist = abs_f2(filmUV - 0.5f);
+    float gateMask = smoothstep(0.505f, 0.488f, _fmaxf(gateDist.x, gateDist.y));
+
+    col *= vig * gateMask;
+
+    fragColor = to_float4_aw(clamp(col, 0.0f, 1.0f), 1.0f);
+
+  _tex2DVec4Write(destinationTexture, fusion_x, fusion_y, fragColor);
+}
+]]
+-- /*
+
+
+
+-- // ------------------------------------------------------------------------
+-- // Create
+-- // ------------------------------------------------------------------------
+
+function Create()
+
+  ShaderFuse.begin_create()
+
+  ----- Inspector Panel Controls
+
+  
+  -- Speed Slider
+  
+  InFrequency = self:AddInput("Speedup", "speed", {
+    LINKID_DataType    = "Number",
+    INPID_InputControl = "SliderControl",
+    INP_Default        = 1.0,
+    INP_MinScale 	     = 0.0,
+    INP_MaxScale 	     = 5.0,
+    SLCS_LowName       = "stop",
+    SLCS_HighName      = "5x",
+  })
+  
+  -- iMouse Controls
+  
+  InMouseXY = self:AddInput("iMouse.xy", "iMouseXY", {
+    LINKID_DataType = "Point",
+    INPID_InputControl = "OffsetControl",
+    INP_DoNotifyChanged  = false,
+    --INP_Passive = true,
+    INPID_PreviewControl = "CrosshairControl",
+  })
+  
+  InMouseZW = self:AddInput("iMouse.zw", "iMouseZW", {
+    LINKID_DataType = "Point",
+    INPID_InputControl = "OffsetControl",
+    INP_DoNotifyChanged  = false,
+    --INP_Passive = true,
+    INPID_PreviewControl = "CrosshairControl",
+    INP_Disabled = true,
+  })
+  
+  InMouseDrag = self:AddInput("Mouse Button Pressed", "iMouseClick", {
+    LINKID_DataType = "Number",
+    INPID_InputControl = "CheckboxControl",
+    INP_DoNotifyChanged  = false,
+    --INP_Passive = true,
+    INP_MinScale = 0,
+    INP_MaxScale = 1,
+    INP_Default = 0,
+  })
+  
+  self:BeginControlNest("Colors", "Colors", false, {})
+  self:BeginControlNest("ShadowTint", "ShadowTint", true, {})
+
+    ctrl_grp_cnt = (ctrl_grp_cnt==nil) and 1 or (ctrl_grp_cnt+1)
+
+    attrs = {
+      ICS_Name = "ShadowTint",
+      LINKID_DataType = "Number",
+      INPID_InputControl = "ColorControl",
+      INP_MinScale = 0.0,
+      INP_MaxScale = 1.0,
+      IC_ControlGroup = ctrl_grp_cnt,
+    }
+
+    InShadowTintColorR = self:AddInput("Red",   "ShadowTintRed",   { INP_Default  = 0.94, IC_ControlID = 0, attrs})
+    InShadowTintColorG = self:AddInput("Green", "ShadowTintGreen", { INP_Default  = 0.96, IC_ControlID = 1, attrs})
+    InShadowTintColorB = self:AddInput("Blue",  "ShadowTintBlue",  { INP_Default  = 1.02, IC_ControlID = 2, attrs})
+    InShadowTintColorA = self:AddInput("Alpha", "ShadowTintAlpha", { INP_Default  = 1.0, IC_ControlID = 3, attrs})
+
+  self:EndControlNest()
+
+  self:BeginControlNest("HighlightTint", "HighlightTint", true, {})
+
+    ctrl_grp_cnt = (ctrl_grp_cnt==nil) and 1 or (ctrl_grp_cnt+1)
+
+    attrs = {
+      ICS_Name = "HighlightTint",
+      LINKID_DataType = "Number",
+      INPID_InputControl = "ColorControl",
+      INP_MinScale = 0.0,
+      INP_MaxScale = 1.0,
+      IC_ControlGroup = ctrl_grp_cnt,
+    }
+
+    InHighlightTintColorR = self:AddInput("Red",   "HighlightTintRed",   { INP_Default  = 1.03, IC_ControlID = 0, attrs})
+    InHighlightTintColorG = self:AddInput("Green", "HighlightTintGreen", { INP_Default  = 1.00, IC_ControlID = 1, attrs})
+    InHighlightTintColorB = self:AddInput("Blue",  "HighlightTintBlue",  { INP_Default  = 0.94, IC_ControlID = 2, attrs})
+    InHighlightTintColorA = self:AddInput("Alpha", "HighlightTintAlpha", { INP_Default  = 1.0, IC_ControlID = 3, attrs})
+
+  self:EndControlNest()
+
+  self:BeginControlNest("RedTint", "RedTint", true, {})
+
+    ctrl_grp_cnt = (ctrl_grp_cnt==nil) and 1 or (ctrl_grp_cnt+1)
+
+    attrs = {
+      ICS_Name = "RedTint",
+      LINKID_DataType = "Number",
+      INPID_InputControl = "ColorControl",
+      INP_MinScale = 0.0,
+      INP_MaxScale = 1.0,
+      IC_ControlGroup = ctrl_grp_cnt,
+    }
+
+    InRedTintColorR = self:AddInput("Red",   "RedTintRed",   { INP_Default  = 0.66, IC_ControlID = 0, attrs})
+    InRedTintColorG = self:AddInput("Green", "RedTintGreen", { INP_Default  = 0.10, IC_ControlID = 1, attrs})
+    InRedTintColorB = self:AddInput("Blue",  "RedTintBlue",  { INP_Default  = 0.08, IC_ControlID = 2, attrs})
+    InRedTintColorA = self:AddInput("Alpha", "RedTintAlpha", { INP_Default  = 1.0, IC_ControlID = 3, attrs})
+
+  self:EndControlNest()
+  self:EndControlNest()
+
+  InViewDXYPoint = self:AddInput("ViewDXY", "ViewDXY", {
+      LINKID_DataType    = "Point",
+      INPID_InputControl = "OffsetControl",
+      INPID_PreviewControl  = "CrosshairControl",
+      INP_DefaultX          = 0.0,
+      INP_DefaultY          = 0.0,
+  })
+
+  InViewDZSlider = self:AddInput("ViewDZ", "ViewDZ", {
+          LINKID_DataType    = "Number",
+          INPID_InputControl = "SliderControl",
+          INP_MinScale       = -10.0,
+          INP_MaxScale       = 10.0,
+          INP_Default        = 0.0,
+      })
+
+  InViewXYPoint = self:AddInput("ViewXY", "ViewXY", {
+      LINKID_DataType    = "Point",
+      INPID_InputControl = "OffsetControl",
+      INPID_PreviewControl  = "CrosshairControl",
+      INP_DefaultX          = 0.0,
+      INP_DefaultY          = 0.0,
+  })
+
+  InViewZSlider = self:AddInput("ViewZ", "ViewZ", {
+          LINKID_DataType    = "Number",
+          INPID_InputControl = "SliderControl",
+          INP_MinScale       = -10.0,
+          INP_MaxScale       = 10.0,
+          INP_Default        = 0.0,
+      })
+
+  InGNOME_DISTSlider = self:AddInput("GNOME_DIST", "GNOME_DIST", {
+          LINKID_DataType    = "Number",
+          INPID_InputControl = "SliderControl",
+          INP_MinScale       = -1.0,
+          INP_MaxScale       = 30.0,
+          INP_Default        = 17.0,
+      })
+
+  InGNOME_SCALESlider = self:AddInput("GNOME_SCALE", "GNOME_SCALE", {
+          LINKID_DataType    = "Number",
+          INPID_InputControl = "SliderControl",
+          INP_MinScale       = -1.0,
+          INP_MaxScale       = 3.0,
+          INP_Default        = 0.85,
+      })
+
+  InFOCAL_DISTSlider = self:AddInput("FOCAL_DIST", "FOCAL_DIST", {
+          LINKID_DataType    = "Number",
+          INPID_InputControl = "SliderControl",
+          INP_MinScale       = -1.0,
+          INP_MaxScale       = 20.0,
+          INP_Default        = 7.2,
+      })
+
+  InDOF_APERTURESlider = self:AddInput("DOF_APERTURE", "DOF_APERTURE", {
+          LINKID_DataType    = "Number",
+          INPID_InputControl = "SliderControl",
+          INP_MinScale       = -0.1,
+          INP_MaxScale       = 0.1,
+          INP_Default        = 0.0075,
+      })
+
+  InRADIAL_DOF_APERTURESlider = self:AddInput("RADIAL_DOF_APERTURE", "RADIAL_DOF_APERTURE", {
+          LINKID_DataType    = "Number",
+          INPID_InputControl = "SliderControl",
+          INP_MinScale       = -0.1,
+          INP_MaxScale       = 0.1,
+          INP_Default        = 0.0165,
+      })
+
+ 
+
+  Sep3 = self:AddInput(string.rep("_", 152), "Separator3", {
+    LINKID_DataType     = "Text",
+    INPID_InputControl  = "LabelControl",
+    INP_External        = false,
+    INP_Passive         = true,
+    IC_Visible          = true,
+    INP_DoNotifyChanged = true,
+    IC_NoLabel          = true,
+  })
+  
+  InDebugImage = self:AddInput("DebugImage", "DebugImage", {
+    LINKID_DataType = "Number",
+    INPID_InputControl = "ComboControl",
+    INP_Default = 0.0,
+    INP_Integer = true,
+    ICD_Width = 1,
+    { CCS_AddString = "Final", },
+    { CCS_AddString = "BufferA", },
+    CC_LabelPosition = "Horizontal",
+  })
+
+  ----- Size & Depth
+  InSize = self:AddInput("Size", "Size_Fuse", {
+    LINKID_DataType  = "Number",
+    INPID_InputControl = "ComboControl",
+	  INP_DoNotifyChanged = true,
+    INP_Default        = 0,
+    INP_Integer        = true,
+    ICD_Width          = 1,
+	  { CCS_AddString  = "Default", },
+    { CCS_AddString  = "Manually", },
+	  { CCS_AddString  = "Image0", },
+    { CCS_AddString  = "1920x1080", },
+	  { CCS_AddString  = "1200x675", },
+	  { CCS_AddString  = "800x450", },
+	  { CCS_AddString  = "640x360", },
+    CC_LabelPosition = "Horizontal",
+	  ICS_ControlPage  = "Image",
+  })
+  
+  InWidth = self:AddInput("Width", "_Width", {
+		LINKID_DataType 	= "Number",
+		INPID_InputControl 	= "SliderControl",
+		INP_Default 		= 1920,
+		INP_Integer     = true,
+		INP_MinScale 		= 0,
+		INP_MaxScale 		= 4096,
+	})
+	InHeight = self:AddInput("Height", "_Height", {
+		LINKID_DataType 	= "Number",
+		INPID_InputControl 	= "SliderControl",
+		INP_Default 		= 1080,
+		INP_Integer     = true,
+		INP_MinScale 		= 0,
+		INP_MaxScale 		= 4096,
+	})
+  
+  InDepth = self:AddInput("Depth_Fuse", "Depth_Fuse", {
+    LINKID_DataType  = "Number",
+    INPID_InputControl = "ComboControl",
+	  INP_DoNotifyChanged = true,
+    INP_Default      = 0,
+    INP_Integer      = true,
+    ICD_Width        = 1,
+    { CCS_AddString  = "Default", },
+	  { CCS_AddString  = "int8", },
+	  { CCS_AddString  = "int16", },
+    { CCS_AddString  = "float16", },
+    { CCS_AddString  = "float32", },
+    CC_LabelPosition = "Horizontal",
+	  ICS_ControlPage  = "Image",
+  })
+  
+  InMyWidth = self:FindInput("Width")
+	InMyWidth:SetAttrs({ IC_Visible = false })
+	InMyHeight = self:FindInput("Height")
+	InMyHeight:SetAttrs({ IC_Visible = false })
+	InMyDepth = self:FindInput("Depth")
+	InMyDepth:SetAttrs({ IC_Visible = false }) 
+
+  ----- In/Out
+
+  InChannel0 = self:AddInput( "iChannel0",  "iChannel0",  { LINKID_DataType = "Image", LINK_Main = 1, LINK_Visible = false, INP_Required = false  })
+
+  OutImage = self:AddOutput("Output", "Output", {
+    LINKID_DataType = "Image",
+    LINK_Main       = 1,
+  })
+
+
+  ShaderFuse.end_create()
+
+end
+
+
+
+-- // ------------------------------------------------------------------------
+-- // Process
+-- // ------------------------------------------------------------------------
+
+MULTIBUFFER = true
+if MULTIBUFFER then   -- MULTIBUFFER MULTIBUFFER MULTIBUFFER MULTIBUFFER MULTIBUFFER 
+  ImgAttrs_Global = {
+          { IMG_Channel = "Red", },
+          { IMG_Channel = "Green", },
+          { IMG_Channel = "Blue", },
+          { IMG_Channel = "Alpha", },
+          IMG_Width = Width,
+          IMG_Height = Height,
+          IMG_DeferAlloc = false,
+          }
+
+  Image_Buff_GlobalA = Image(ImgAttrs_Global)
+  
+end
+
+
+function Process(req)
+
+	-- Imagesize and Depth
+  if (InSize:GetValue(req).Value >= 1) then
+		if (InSize:GetValue(req).Value == 2) then
+			if (InChannel0:GetValue(req) ~= nil) then
+			   Width = InChannel0:GetValue(req).Width
+			   Height = InChannel0:GetValue(req).Height
+			end
+		else
+			Width = InWidth:GetValue(req).Value
+			Height = InHeight:GetValue(req).Value 
+		end
+	end	
+  
+  -- Alle ( int und float )
+  if (InDepth:GetValue(req).Value > 0) then
+	  if InDepth:GetValue(req).Value == 1 then 
+	    SourceDepth = 5 
+    else 
+	    if InDepth:GetValue(req).Value == 2 then 
+	        SourceDepth = 6 
+	    else 
+	        if InDepth:GetValue(req).Value == 3 then 
+ 		        SourceDepth = 7 
+		    	else
+			      SourceDepth = 8
+	        end
+		  end
+	  end
+	end
+
+  local imgattrs = {
+    IMG_Document = self.Comp,
+    { IMG_Channel = "Red", },
+    { IMG_Channel = "Green", },
+    { IMG_Channel = "Blue", },
+    { IMG_Channel = "Alpha", },
+    IMG_Width  = Width,
+    IMG_Height = Height,
+    IMG_XScale = XAspect,
+    IMG_YScale = YAspect,
+    IMAT_OriginalWidth  = realwidth, -- nil !?!
+    IMAT_OriginalHeight = realheight, -- nil !?!
+    IMG_Quality = not req:IsQuick(),
+    IMG_MotionBlurQuality = not req:IsNoMotionBlur(),
+    IMG_DeferAlloc = true,
+    IMG_ProxyScale = ( (not req:IsStampOnly()) and 1 or nil),
+    IMG_Depth = ( (SourceDepth~=0) and SourceDepth or nil   )
+  }
+
+  local dst   = Image(imgattrs)
+  local black = Pixel({R=0,G=0,B=0,A=0})
+  dst:Fill(black)
+
+if MULTIBUFFER then -- MULTIBUFFER MULTIBUFFER MULTIBUFFER MULTIBUFFER MULTIBUFFER 
+  dstA = Image {IMG_Like = dst, IMG_DeferAlloc = true}
+end
+
+  if req:IsPreCalc() then
+    local out = Image({IMG_Like = dst, IMG_NoData = true})
+    OutImage:Set(req, out)
+    return
+  end
+
+
+if MULTIBUFFER then -- MULTIBUFFER MULTIBUFFER MULTIBUFFER MULTIBUFFER MULTIBUFFER 
+    nodeA = DVIPComputeNode(req,
+    "MidvinternattXmasshaderjamFuse__Buffer_A", ShaderCompatibilityCode..ShaderKernelCode,
+    "Params", ShaderParameters
+  )
+else
+    node = DVIPComputeNode(req,
+    "MidvinternattXmasshaderjamFuse", ShaderCompatibilityCode..ShaderKernelCode,
+    "Params", ShaderParameters
+  )
+end
+  -- Extern texture or create a new one
+
+  iChannel0 = InChannel0:GetValue(req)
+
+  if iChannel0==nil then
+    iChannel0 = Image(imgattrs)
+    iChannel0:Fill(black)
+  end
+
+  -- DCTL parameters
+
+  local framerate = self.Comp:GetPrefs("Comp.FrameFormat.Rate")
+
+  local params = {}
+
+  if MULTIBUFFER then -- MULTIBUFFER MULTIBUFFER MULTIBUFFER MULTIBUFFER MULTIBUFFER 
+    params = nodeA:GetParamBlock(ShaderParameters)
+  else  
+    params = node:GetParamBlock(ShaderParameters)
+  end  
+
+  params.iResolution[0] = dst.Width
+  params.iResolution[1] = dst.Height
+  params.iTime = (req.Time / framerate) * InFrequency:GetValue(req).Value
+  
+  -- iMouse
+  
+  local mouse_xy  = InMouseXY:GetValue(req)
+  local mouse_zw  = InMouseZW:GetValue(req)
+  
+  params.iMouse[0] = mouse_xy.X
+  params.iMouse[1] = mouse_xy.Y
+  params.iMouse[2] = mouse_zw.X
+  params.iMouse[3] = mouse_zw.Y
+  
+  if InMouseDrag:GetValue(req).Value ~= 0 then
+    if params.iMouse[2]==-1 and params.iMouse[3]==-1 then
+      params.iMouse[2]=params.iMouse[0]
+      params.iMouse[3]=params.iMouse[1]
+    end
+  else
+    params.iMouse[2] = -1
+    params.iMouse[3] = -1
+  end
+  
+  if mouse_zw.X ~= params.iMouse[2] or mouse_zw.Y ~= params.iMouse[3] then
+    InMouseZW:SetAttrs({INP_Disabled=false})
+    InMouseZW:SetSource(Point(params.iMouse[2],params.iMouse[3]),0,0)
+    InMouseZW:SetAttrs({INP_Disabled=true})
+  end
+  
+  params.iMouse[0] = params.iMouse[0] * Width
+  params.iMouse[1] = params.iMouse[1] * Height
+  if params.iMouse[2] == -1 and params.iMouse[3] == -1 then
+    params.iMouse[2] = 0
+    params.iMouse[3] = 0
+  else
+    params.iMouse[2] = params.iMouse[2] * Width
+    params.iMouse[3] = params.iMouse[3] * Height
+  end
+  params.iFrame = req.Time
+
+  params.ShadowTint = {
+    InShadowTintColorR:GetValue(req).Value,
+    InShadowTintColorG:GetValue(req).Value,
+    InShadowTintColorB:GetValue(req).Value,InShadowTintColorA:GetValue(req).Value
+  }
+  params.HighlightTint = {
+    InHighlightTintColorR:GetValue(req).Value,
+    InHighlightTintColorG:GetValue(req).Value,
+    InHighlightTintColorB:GetValue(req).Value,InHighlightTintColorA:GetValue(req).Value
+  }
+  params.RedTint = {
+    InRedTintColorR:GetValue(req).Value,
+    InRedTintColorG:GetValue(req).Value,
+    InRedTintColorB:GetValue(req).Value,InRedTintColorA:GetValue(req).Value
+  }
+  params.ViewDXY = {InViewDXYPoint:GetValue(req).X,InViewDXYPoint:GetValue(req).Y}
+  params.ViewDZ = InViewDZSlider:GetValue(req).Value
+  params.ViewXY = {InViewXYPoint:GetValue(req).X,InViewXYPoint:GetValue(req).Y}
+  params.ViewZ = InViewZSlider:GetValue(req).Value
+  params.GNOME_DIST = InGNOME_DISTSlider:GetValue(req).Value
+  params.GNOME_SCALE = InGNOME_SCALESlider:GetValue(req).Value
+  params.FOCAL_DIST = InFOCAL_DISTSlider:GetValue(req).Value
+  params.DOF_APERTURE = InDOF_APERTURESlider:GetValue(req).Value
+  params.RADIAL_DOF_APERTURE = InRADIAL_DOF_APERTURESlider:GetValue(req).Value
+  -- Resolution
+
+  params.width  = dst.Width
+  params.height = dst.Height
+
+  -- Per channel time and resolution
+  -- Set parameters and add I/O
+  if MULTIBUFFER then -- MULTIBUFFER MULTIBUFFER MULTIBUFFER MULTIBUFFER MULTIBUFFER 
+    nodeA:SetParamBlock(params)
+    nodeA:AddSampler("RowSampler", TEX_FILTER_MODE_LINEAR,TEX_ADDRESS_MODE_MIRROR, TEX_NORMALIZED_COORDS_TRUE)
+    
+  else   
+    node:SetParamBlock(params)
+    node:AddSampler("RowSampler", TEX_FILTER_MODE_LINEAR,TEX_ADDRESS_MODE_MIRROR, TEX_NORMALIZED_COORDS_TRUE)
+        
+    node:AddInput("iChannel0",iChannel0) -- TODO: add a better channel name
+    node:AddOutput("dst", dst)
+  end
+  
+  if MULTIBUFFER then  -- MULTIBUFFER MULTIBUFFER MULTIBUFFER MULTIBUFFER MULTIBUFFER 
+    nodeA:AddInput("iChannel0", iChannel0)  -- Anpassen !!
+    nodeA:AddOutput("dst", dstA)
+
+    local ok = nodeA:RunSession(req)
+
+    if (not ok) then
+      dstA = nil
+      dump(nodeA:GetErrorLog())
+    end
+    
+    Image_Buff_GlobalA = dstA
+  
+    -------------------------- ImageKernel----------------------------------------
+    node = DVIPComputeNode(req,
+      "MidvinternattXmasshaderjamFuse", ShaderCompatibilityCode..ShaderKernelCode,
+      "Params", ShaderParameters
+    )
+
+    node:SetParamBlock(params)
+    node:AddSampler("RowSampler", TEX_FILTER_MODE_LINEAR,TEX_ADDRESS_MODE_MIRROR, TEX_NORMALIZED_COORDS_TRUE)
+    
+    node:AddInput("iChannel0", Image_Buff_GlobalA)  -- Anpassen !!
+    node:AddOutput("dst", dst)
+ 
+  end -- MULTIBUFFER MULTIBUFFER MULTIBUFFER MULTIBUFFER MULTIBUFFER 
+  
+
+  local ok = node:RunSession(req)
+
+	if (not ok) then
+		dst = nil
+    dump(node:GetErrorLog())
+	end
+
+  OutImage:Set(req,dst)
+  
+    --Debugging
+  if MULTIBUFFER then  -- MULTIBUFFER MULTIBUFFER MULTIBUFFER MULTIBUFFER MULTIBUFFER
+    InDebugImage:SetAttrs({ IC_Visible = true })
+    
+    if (InDebugImage:GetValue(req).Value == 1) then OutImage:Set(req, Image_Buff_GlobalA) end
+  else
+    InDebugImage:SetAttrs({ IC_Visible = false })
+  end
+  
+  collectgarbage();
+end
+
+-- // ------------------------------------------------------------------------
+-- // Callback
+-- // ------------------------------------------------------------------------
+
+function NotifyChanged(inp, param, time)
+ 	if (param ~= nil) then
+
+		if inp == InSize then
+		  if param.Value == 1 then
+			  InWidth:SetAttrs({ IC_Visible = true })
+			  InHeight:SetAttrs({ IC_Visible = true })
+		  else
+			  InWidth:SetAttrs({ IC_Visible = false })
+			  InHeight:SetAttrs({ IC_Visible = false })
+		  end
+		  
+		  if param.Value == 3 then --1920x1080
+			  InWidth:SetSource(Number(1920),0,0)
+			  InHeight:SetSource(Number(1080),0,0)
+		  end
+		  if param.Value == 4 then --1200x675
+			  InWidth:SetSource(Number(1200),0,0)
+			  InHeight:SetSource(Number(675),0,0)
+		  end
+		  if param.Value == 5 then --800x450
+			  InWidth:SetSource(Number(800),0,0)
+			  InHeight:SetSource(Number(450),0,0)
+		  end
+ 	    if param.Value == 6 then --640x360
+		    InWidth:SetSource(Number(640),0,0)
+		    InHeight:SetSource(Number(360),0,0)
+		  end
+		end 
+
+ 	end
+end
+
+
+-- */
