@@ -2,15 +2,15 @@
 
 ## Shader of the Week
 
-### My Current Shader of the Week (5th of November 2026):
+### My Current Shader of the Week (18th of December 2026):
 
-[![Devil's Maw (Claude Code)](Tunnel/DevilSMawClaudeCode.gif)](Tunnel/DevilSMawClaudeCode.md) <br>
-[Devil's Maw (Claude Code)](Monster/DevilSMawClaudeCode.md) by [Nanerbeet](https://www.shadertoy.com/user/Nanerbeet)
+[![Midvinternatt (xmasshaderjam)](Scene/MidvinternattXmasshaderjam.gif)](Scene/MidvinternattXmasshaderjam.md) <br>
+[Midvinternatt (xmasshaderjam)](Scene/MidvinternattXmasshaderjam.md) by [dathor](https://www.shadertoy.com/user/dathor)
 
-### Current Shader of the Week (2th of December 2026):
+### Current Shader of the Week (18th of December 2026):
 
-[![1127 A (UFO)](ShaderOfTheWeek/D1127AUfo.gif)](ShaderOfTheWeek/D1127AUfo.md) <br>
-[1127 A (UFO)](ShaderOfTheWeek/D1127AUfo.md) by [metaglsl](https://www.shadertoy.com/user/metaglsl)
+[![Day 584](ShaderOfTheWeek/Day584.gif)](ShaderOfTheWeek/Day584.md) <br>
+[Day 584](ShaderOfTheWeek/Day584.md) by [kukovisuals](https://www.shadertoy.com/user/kukovisuals)
 
 ## A new Category: Monster
 
